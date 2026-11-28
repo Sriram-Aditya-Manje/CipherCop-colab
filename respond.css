@@ -342,3 +342,48 @@ textarea.inp{min-height:96px;resize:vertical;line-height:1.5}
   #layers{max-height:none;overflow:visible;padding:0}
   #layers:not(.collapsed) .pbody > .pin{max-height:40vh}
 }
+
+/* ---------- gist first: summary on top, sections fold to one line ---------- */
+.incmain{grid-template-columns:minmax(0,1fr);gap:12px;grid-auto-rows:max-content}
+.summary{padding:0;overflow:hidden}
+.sumfacts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--line)}
+.sumfacts > div{padding:14px 16px;min-width:0}
+.sumfacts > div + div{border-left:1px solid var(--line)}
+.sumfacts b{display:block;font:600 22px/1.1 var(--fm);color:var(--text)}
+.sumfacts span{display:block;margin-top:4px;font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.summary .nextact{margin:12px;width:calc(100% - 24px);border-color:var(--warn)}
+.summary .nextact .ic{color:var(--warn)}
+.nextline{margin:0;padding:14px 16px;font-size:13.5px;color:var(--mute)}
+.nextline.ok{color:#7FE0AE}
+.dx{padding:0;overflow:hidden}
+.dxh{display:grid;grid-template-columns:200px minmax(0,1fr) 18px;align-items:center;gap:14px;width:100%;padding:14px;border:0;background:none;text-align:left;cursor:pointer;color:var(--text);transition:background .15s}
+.dxh:hover{background:var(--raised)}
+.dxh h2{margin:0;font-size:13px;font-weight:600;color:var(--mute)}
+.dx[data-open] .dxh h2{color:var(--text)}
+.dxg{font-size:13px;color:#C9D4E3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chev{width:8px;height:8px;border-right:1.5px solid var(--mute);border-bottom:1.5px solid var(--mute);transform:rotate(45deg);margin-top:-4px;justify-self:center;transition:transform .25s var(--ease)}
+.dx[data-open] .chev{transform:rotate(-135deg);margin-top:4px}
+.dxb{display:grid;grid-template-rows:0fr;transition:grid-template-rows .28s var(--ease)}
+.dx[data-open] .dxb{grid-template-rows:1fr}
+.dxi{min-height:0;overflow:hidden;opacity:0;transition:opacity .22s var(--ease)}
+.dx[data-open] .dxi{opacity:1}
+.dxp{padding:0 14px 14px}
+.req.next{color:var(--text);font-weight:500}
+.req.next i{background:rgba(240,185,59,.18)}
+.req em{margin-left:auto;font-style:normal;font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(240,185,59,.14);color:#F5CE6E}
+.dxh:focus-visible,.nextact:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media (prefers-reduced-motion: reduce){ .dxb,.dxi,.chev{transition:none} }
+@media (max-width: 760px){
+  .sumfacts{grid-template-columns:1fr 1fr}
+  .sumfacts > div:nth-child(3){border-left:0}
+  .sumfacts > div:nth-child(n+3){border-top:1px solid var(--line)}
+  .dxh{grid-template-columns:minmax(0,1fr) 18px;gap:4px 10px}
+  .dxg{grid-column:1;grid-row:2;white-space:normal}
+  .chev{grid-column:2;grid-row:1/3}
+}
+
+/* ---------- ward risk (real data) ---------- */
+.lsep{margin:8px 8px 2px;font-size:11.5px;color:var(--faint)}
+#wardPanel[hidden],#bldPanel[hidden]{display:none}
+#wardPanel .stats div b{font-size:15px}
+.tip .mono{color:var(--mute)}

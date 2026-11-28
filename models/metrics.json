@@ -1,0 +1,88 @@
+{
+ "model": "yolo11n (Ultralytics 8.4.220) fine-tuned from yolo11n.pt",
+ "weights": "/content/drive/MyDrive/ciphercop/firesight/runs/dfire_y11n/weights/best.pt",
+ "image_size": 416,
+ "epochs_run": 40,
+ "best_epoch_by_fitness": "see results.csv",
+ "date_utc": "2026-11-27T20:32:25+00:00",
+ "dataset": "D-Fire (HF mirror badsaarow/d-fire, verified vs README counts)",
+ "class_names": {
+  "0": "smoke",
+  "1": "fire"
+ },
+ "test_images": 4306,
+ "overall": {
+  "precision": 0.7565396154537176,
+  "recall": 0.6710443198727158,
+  "mAP50": 0.7289122328939256,
+  "mAP50_95": 0.4160244116759192
+ },
+ "per_class": {
+  "smoke": {
+   "precision": 0.8090529263324554,
+   "recall": 0.7357648037482114,
+   "mAP50": 0.7922779602461378,
+   "mAP50_95": 0.4942964696742472
+  },
+  "fire": {
+   "precision": 0.7040263045749797,
+   "recall": 0.6063238359972203,
+   "mAP50": 0.6655465055417134,
+   "mAP50_95": 0.33775235367759116
+  }
+ },
+ "notes": "8 test smoke boxes clipped to image bounds (overshoot 0.28-3.13%), see label_fixes/clip_log.json; 50 train/val JPEGs auto-repaired by Ultralytics; Ultralytics also auto-repaired some corrupt test JPEGs (>=11 WEB112xx/113xx listed in output)",
+ "test_instances": 5193,
+ "confusion_matrix": {
+  "rows=predicted, cols=true": [
+   "smoke",
+   "fire",
+   "background"
+  ],
+  "matrix": [
+   [
+    2176,
+    31,
+    36744
+   ],
+   [
+    20,
+    2574,
+    47397
+   ],
+   [
+    119,
+    273,
+    0
+   ]
+  ],
+  "note": "From Ultralytics val on test (rows=predicted, cols=true). Background column likely includes low-confidence boxes kept by val; confidence threshold not verified. See per_image_conf0.25 for operating-point errors."
+ },
+ "per_image_conf0.25": {
+  "conf": 0.25,
+  "iou_match": 0.5,
+  "images": 4306,
+  "images_with_false_alarm": 868,
+  "images_with_miss": 884,
+  "fire_free_images": 2005,
+  "fire_free_images_with_any_detection": 54,
+  "total_fp_boxes": 1377,
+  "total_fn_boxes": 1545,
+  "total_gt_boxes": 5193
+ },
+ "onnx_cpu_speed": {
+  "images": 50,
+  "warmup_runs": 5,
+  "model_ms_mean": 19.68,
+  "model_ms_median": 19.66,
+  "model_ms_p95": 20.12,
+  "preprocess_ms_mean": 20.54,
+  "cpu": "Colab Intel Xeon @2.20GHz, 12 cores",
+  "onnxruntime": "1.32.0",
+  "output_shape": [
+   1,
+   6,
+   3549
+  ]
+ }
+}

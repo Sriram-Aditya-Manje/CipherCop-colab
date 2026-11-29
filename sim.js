@@ -136,6 +136,20 @@ function annotate(src, vis){
       const t=`${b.label} ${(b.score*100).toFixed(0)}%`, tw=x.measureText(t).width+8, ty=Math.max(0,b.y1-fs-6); x.fillStyle=col; x.fillRect(b.x1,ty,tw,fs+6); x.fillStyle='#fff'; x.fillText(t,b.x1+4,ty+fs); }
     try{ res(c.toDataURL('image/jpeg',.88)); }catch(e){ res(src); } }; img.onerror=()=>res(src); img.src=src; });
 }
+// How much of the photo outside the fire is plain dark background with no detail (stock flame images, graphics)
+function scene(src, boxes){
+  return new Promise(res=>{ const img=new Image(); img.onload=()=>{ const W=160, H=Math.max(1,Math.round(img.height/img.width*160)), k=W/img.naturalWidth;
+      const c=document.createElement('canvas'); c.width=W; c.height=H; const x=c.getContext('2d',{willReadFrequently:true}); x.drawImage(img,0,0,W,H);
+      let d; try{ d=x.getImageData(0,0,W,H).data; }catch(e){ return res(null); }
+      const inBox=(px,py)=>boxes.some(b=>px>=b.x1*k&&px<=b.x2*k&&py>=b.y1*k&&py<=b.y2*k);
+      const lum=i=>0.299*d[i]+0.587*d[i+1]+0.114*d[i+2], warm=i=>d[i]>150&&d[i]>d[i+1]&&d[i+1]>=d[i+2]&&d[i]-d[i+2]>60;
+      let n=0, dark=0, detail=0;
+      for(let py=0;py<H;py++) for(let px=0;px<W-1;px++){ const i=(py*W+px)*4; if(inBox(px,py)||warm(i)) continue; n++;
+        const L=lum(i); if(L<28) dark++; else if(Math.abs(L-lum(i+4))>10) detail++; }
+      res(n<W*H*0.08 ? {dark:1, detail:0, n} : {dark:dark/n, detail:detail/n, n}); };
+    img.onerror=()=>res(null); img.src=src; });
+}
+const STOCK = /istock|shutterstock|getty|adobestock|stock[-_ ]?(photo|image)|dreamstime|123rf|depositphotos|alamy|pexels|unsplash|pixabay|freepik|vecteezy|canva|wallpaper|pngtree|clipart/i;
 async function checkPhoto(ph, pin){
   // 1. fire detector (falls back to a colour check, clearly labelled, if the model cannot load)
   let vis = null;
@@ -145,24 +159,30 @@ async function checkPhoto(ph, pin){
   if(!vis) ph.fire = 'error';
   else if(vis.model){ const f=vis.boxes.some(b=>b.cls===1), s=vis.boxes.some(b=>b.cls===0); ph.fire = f?'fire':s?'smoke':'none'; ph.shown = await annotate(ph.src, vis); }
   else ph.fire = vis.fire>3 ? 'maybe' : 'none';
-  // 2. trust signals
-  const T=[]; const now=Date.now();
+  // 2. trust signals: each lowers or keeps the photo's weight in the level score
+  const T=[]; const now=Date.now(); let w=1;
   if(ph.demo){ T.push(['ok',`Simulated CCTV feed ${ph.demo}`]); T.push(['ok','Camera position is the pinned spot']); }
   else {
-    const ex=ph.exif;
-    if(ex&&(ex.make||ex.model)) T.push(['ok',`Camera data: ${[ex.make,ex.model].filter(Boolean).join(' ')}`]);
-    else T.push(['warn', ph.mime==='image/png' ? 'PNG with no camera data: often a screenshot or web image' : 'No camera data: forwarded or downloaded photos lose it']);
+    const ex=ph.exif, cam=ex&&(ex.make||ex.model);
+    if(ph.live) T.push(['ok','Taken with the in-app camera just now']);
+    if(cam) T.push(['ok',`Camera data: ${[ex.make,ex.model].filter(Boolean).join(' ')}`]);
+    else if(!ph.live){ w*=0.5; T.push(['warn', ph.mime==='image/png' ? 'PNG with no camera data: often a screenshot or web image' : 'No camera data: downloaded, forwarded or screenshot']); }
     const dt=ex&&exifDate(ex.dto||ex.dt);
     if(dt){ const mins=(now-dt)/60000;
-      if(mins<-10) T.push(['bad','Photo time is in the future: phone clock wrong or edited']);
+      if(mins<-10){ w*=0.3; T.push(['bad','Photo time is in the future: phone clock wrong or edited']); }
       else if(mins<=120) T.push(['ok',`Taken ${mins<1?'just now':Math.round(mins)+' min ago'}`]);
-      else T.push(['warn',`Taken ${mins<2880?Math.round(mins/60)+' hours':Math.round(mins/1440)+' days'} ago, may be an old photo`]); }
-    if(ex&&ex.gps){ const d=metres(ex.gps, pin); T.push(d<=300?['ok',`Taken ${fmtM(d)} from the pin`]:d<=2000?['warn',`Taken ${fmtM(d)} from the pin`]:['bad',`Taken ${fmtM(d)} away from the pin`]); }
-    if(ex&&ex.software&&/photoshop|gimp|snapseed|canva|picsart|lightroom|facetune|editor/i.test(ex.software)) T.push(['warn',`Edited in ${ex.software}`]);
+      else { w*=0.7; T.push(['warn',`Taken ${mins<2880?Math.round(mins/60)+' hours':Math.round(mins/1440)+' days'} ago, may be an old photo`]); } }
+    const gps = (ex&&ex.gps) || ph.devGps;
+    if(gps){ const d=metres(gps, pin), by=ex&&ex.gps?'Taken':'Phone was';
+      if(d<=300) T.push(['ok',`${by} ${fmtM(d)} from the pin`]); else if(d<=2000){ w*=0.7; T.push(['warn',`${by} ${fmtM(d)} from the pin`]); } else { w*=0.2; T.push(['bad',`${by} ${fmtM(d)} away from the pin`]); } }
+    if(ex&&ex.software&&/photoshop|gimp|snapseed|canva|picsart|lightroom|facetune|editor/i.test(ex.software)){ w*=0.7; T.push(['warn',`Edited in ${ex.software}`]); }
+    if(ph.name&&STOCK.test(ph.name)){ w*=0.2; T.push(['bad',`File name looks like a stock or web image (${ph.name.slice(0,40)})`]); }
   }
+  if(ph.fire==='fire'||ph.fire==='smoke'){ const sc=await scene(ph.src, (ph.vis&&ph.vis.boxes)||[]);
+    if(sc && sc.dark>0.5 && sc.detail<0.06){ w*=0.5; T.push(['warn','No surroundings visible: only flames on a plain dark background, like a stock image']); } }
   ph.hash = await dhash(ph.src);
-  if(ph.hash){ const hit=SEEN.find(s=>ham(s.h,ph.hash)<=5); if(hit) T.push(['bad',`Same photo as an earlier report${hit.id?' ('+hit.id+')':''}`]); }
-  ph.trust = T;
+  if(ph.hash){ const hit=SEEN.find(s=>ham(s.h,ph.hash)<=5); if(hit){ w*=0.2; T.push(['bad',`Same photo as an earlier report${hit.id?' ('+hit.id+')':''}`]); } }
+  ph.trust = T; ph.weight = Math.max(0.1, w);
 }
 
 /* =========================================================
@@ -220,22 +240,27 @@ function peopleEstimate(type, floors, t){
   return Math.round(E[type] ?? 10);
 }
 function assess(inc){
-  const best = inc.photos.filter(p=>p.vis).sort((a,b)=>(b.vis.fire+b.vis.smoke)-(a.vis.fire+a.vis.smoke))[0];
-  const nFire = inc.photos.filter(p=>p.fire==='fire').length;
-  const onlySmoke = !nFire && inc.photos.some(p=>p.fire==='smoke');
-  let visual = best ? Math.min(40, best.vis.fire*2.2 + best.vis.smoke*0.5 + (nFire>1?4:0)) : 15;
-  if(onlySmoke) visual=Math.min(visual,18);
+  const conf = p => p.fire==='fire'||p.fire==='smoke'||p.fire==='maybe';
+  const raw = p => p.vis ? Math.min(30, p.vis.fire*1.6 + p.vis.smoke*0.4) * (p.fire==='smoke'?0.6:1) : 0;
+  const scored = inc.photos.filter(conf).map(p=>({p, v:raw(p)*(p.weight||1)})).sort((a,b)=>b.v-a.v);
+  const best = scored[0] && scored[0].p;
+  const nFire = inc.photos.filter(p=>p.fire==='fire').length, nTrusted = inc.photos.filter(p=>p.fire==='fire' && (p.weight||1)>=0.7).length;
+  let visual = scored.length ? Math.min(30, scored[0].v + (nTrusted>1?5:0)) : 0;
+  const lowTrust = best && (best.weight||1) < 0.7;
   const tf=tflags(inc.t), p=inc.people;
   const life = Math.min(40, Math.log1p(p)/Math.log1p(200)*24 + Math.min(11,(inc.floors||1)*1.6) + (inc.trapped?12:0) + (tf.night&&RESID.has(inc.type)?4:0));
   const spread = Math.min(25, (HAZ[inc.type]??4) + (inc.hazmat?6:0) + (inc.near.fuel.some(f=>f.d<150)?5:0) + (inc.festival?3:0) + (inc.access>60?4:0));
   const score = Math.round(visual+life+spread);
   let level = score>=62?3:score>=38?2:1; const floor=[];
+  const l3ok = p>=50 || inc.trapped || inc.hazmat || (HAZ[inc.type]??0)>=8 || (inc.floors||1)>=5;
+  if(level===3 && !l3ok){ level=2; floor.push('Kept at level 2: no sign of many people, trapped people or a hazardous place. Raise it if you know more'); }
   if(inc.trapped && level<2){ level=2; floor.push('People trapped: at least level 2'); }
   if(['chemical/pharma factory','fuel station'].includes(inc.type) && level<2){ level=2; floor.push(`${TNAME[inc.type]}: at least level 2`); }
   if(inc.hazmat && level<2){ level=2; floor.push('Gas cylinders or chemicals stored: at least level 2'); }
   const why=[];
   if(best && best.vis.model) why.push(nFire?`Fire detector: flames in ${nFire} of ${inc.photos.length} photo${inc.photos.length>1?'s':''}, up to ${best.vis.fire.toFixed(0)}% of the frame`:`Fire detector: smoke only, no flames seen`);
   else if(best) why.push('Photo colour check only: the fire detector could not load');
+  if(lowTrust) why.push('Photo counts less: it failed some trust checks');
   why.push(`About ${p} people inside at ${hhmm(inc.t)}${inc.floors>1?`, ${inc.floors} floors`:''}`);
   if(inc.trapped) why.push('People reported trapped');
   if((HAZ[inc.type]??0)>=8) why.push(`${TNAME[inc.type]}: fire spreads fast or burns hot here`);
@@ -424,7 +449,7 @@ function renderSim(){
   }
   if(sim.step===1){
     body = `<label class="drop" id="drop"><input type="file" accept="image/*" multiple hidden id="files">${svg('img')}<b>Add photos of the fire</b><small>Drop files here or click. Up to 5. They stay on this device.</small></label>
-      <div class="demo-row"><button class="btn small" data-demo="fire">Use 3 demo CCTV frames</button><button class="btn small ghost" data-demo="nofire">Demo frame with no fire</button></div>
+      <div class="demo-row"><label class="btn small cam"><input type="file" accept="image/*" capture="environment" hidden id="cam">${svg('img')}Take photo now</label><button class="btn small ghost" data-demo="fire">Use 3 demo CCTV frames</button><button class="btn small ghost" data-demo="nofire">Demo frame with no fire</button></div>
       <div class="ph-list">${sim.photos.map((p,i)=>photoRow(p,i)).join('')}</div>
       <p class="note">Each photo is checked for fire and smoke by the fire detector (YOLO11n, trained on 21,527 images) and for signs it is old, from elsewhere or re-used. These are signals, not proof: no tool here can tell an AI-made photo from a real one.</p>`;
     const ok = sim.photos.length && !sim.busy;
@@ -462,10 +487,11 @@ function photoRow(p,i){
       <button class="x sm" data-rm="${i}" aria-label="Remove photo">×</button></div>
       ${p.trust?`<ul class="trust">${p.trust.map(([s,t])=>`<li class="${s}">${esc(t)}</li>`).join('')}</ul>`:'<div class="sk t w60"></div><div class="sk t w40"></div>'}</div></div>`;
 }
-async function addFiles(files){
+async function addFiles(files, fromCam){
   for(const f of [...files].slice(0, 5-sim.photos.length)){
     const buf=await f.arrayBuffer(), src=await new Promise(r=>{ const fr=new FileReader(); fr.onload=()=>r(fr.result); fr.readAsDataURL(f); });
-    const ph={src, mime:f.type, name:f.name, exif:readExif(buf)}; sim.photos.push(ph); sim.busy++; renderSim();
+    const live = !!fromCam && Date.now()-f.lastModified < 3*60000;
+    const ph={src, mime:f.type, name:fromCam?'':f.name, exif:readExif(buf), live, devGps: live?sim.devGps:null}; sim.photos.push(ph); sim.busy++; renderSim();
     checkPhoto(ph, sim.ll).then(()=>{ sim.busy--; if(sim.photos.includes(ph)) dupWithin(ph); renderSim(); });
   }
 }
@@ -484,6 +510,8 @@ function bindSim(){
   const bk=d.querySelector('[data-back]'); if(bk) bk.onclick=()=>{ readForm(); sim.step--; if(sim.step===0) beginPick(); renderSim(); };
   const nx=d.querySelector('[data-next]'); if(nx) nx.onclick=()=>{ readForm(); if(sim.step===0) endPick(); sim.step++; renderSim(); };
   const fi=d.querySelector('#files'); if(fi) fi.onchange=e=>addFiles(e.target.files);
+  const cm=d.querySelector('#cam'); if(cm){ cm.onclick=()=>{ if(navigator.geolocation) navigator.geolocation.getCurrentPosition(p=>{ sim.devGps=[p.coords.longitude,p.coords.latitude]; },()=>{}, {enableHighAccuracy:true,timeout:8000,maximumAge:60000}); };
+    cm.onchange=e=>addFiles(e.target.files, true); }
   const dr=d.querySelector('#drop'); if(dr){ dr.ondragover=e=>{ e.preventDefault(); dr.classList.add('over'); }; dr.ondragleave=()=>dr.classList.remove('over'); dr.ondrop=e=>{ e.preventDefault(); dr.classList.remove('over'); addFiles(e.dataTransfer.files); }; }
   d.querySelectorAll('[data-demo]').forEach(b=>b.onclick=()=>addDemo(b.dataset.demo));
   d.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{ sim.photos.splice(+b.dataset.rm,1); renderSim(); });
@@ -520,7 +548,7 @@ async function renderCheck(){
         <small>${TNAME[inc.type]}, ${esc(inc.wardName)}. ${when(inc.t)}</small></div></div>
       <div class="seg full" id="lvlSeg" role="radiogroup" aria-label="Level">${[1,2,3].map(l=>`<button role="radio" data-l="${l}" aria-pressed="${l===a.level}">Level ${l}</button>`).join('')}</div>
       <details class="dsec" open><summary>Why level ${a.level}</summary><ul class="bul">${a.why.map(w=>`<li>${esc(w)}</li>`).join('')}${a.floor.map(w=>`<li class="hl">${esc(w)}</li>`).join('')}</ul>
-        <div class="parts"><span>Photos <b>${a.parts.visual}</b>/40</span><span>People <b>${a.parts.life}</b>/40</span><span>Spread <b>${a.parts.spread}</b>/25</span><span>Total <b>${a.score}</b> (L2 from 38, L3 from 62)</span></div></details>
+        <div class="parts"><span>Photos <b>${a.parts.visual}</b>/30</span><span>People <b>${a.parts.life}</b>/40</span><span>Spread <b>${a.parts.spread}</b>/25</span><span>Total <b>${a.score}</b> (L2 from 38, L3 from 62)</span></div></details>
       <details class="dsec"><summary>Trust checks: ${bad.length?`${bad.length} red flag${bad.length>1?'s':''}`:warn.length?`${warn.length} to check`:'all pass'}</summary>
         <ul class="trust">${flags.map(([s,t])=>`<li class="${s}">${esc(t)}</li>`).join('')}</ul></details>
       <div class="kv-line"><span>First tender</span><b>${esc(inc.stations[0].n)}, about ${Math.round(inc.stations[0].eta)} min</b></div>

@@ -228,3 +228,4 @@ html[data-theme=light] .maplibregl-ctrl-group button{filter:none}
 html[data-theme=light] #drawer .btn.primary{background:var(--text);color:#fff;border-color:var(--text)}
 html[data-theme=light] #drawer .btn.primary:hover{background:#24344D}
 html[data-theme=light] .stepper li.done i:after{border-color:#fff}
+.btn.cam{display:inline-flex;align-items:center;gap:6px;cursor:pointer}.btn.cam svg{width:14px;height:14px}

@@ -255,6 +255,9 @@ html[data-theme=light] #settings .btn.primary{color:#fff}
 .maplibregl-ctrl-geolocate .maplibregl-ctrl-icon{transform:scale(1.15)}
 body.drawer-open .maplibregl-ctrl-bottom-right{right:532px}
 @media (max-width:760px){ .maplibregl-ctrl-bottom-right{bottom:auto;top:50%;transform:translateY(-50%)} body.drawer-open .maplibregl-ctrl-bottom-right{right:12px} }
+/* the Flood / Fire switch sits over the drawer's bottom right: leave room so the last action can scroll above it */
+#drawer .dbody{padding-bottom:76px}
+@media (max-width:760px){ body.drawer-open .maplibregl-ctrl-bottom-right{display:none} }
 
 /* ---------- labels for the places a response uses ---------- */
 .tagpin{display:flex;flex-direction:column;align-items:flex-start;padding:4px 8px;cursor:default;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

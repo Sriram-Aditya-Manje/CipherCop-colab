@@ -191,7 +191,7 @@ function trustOf(ph, pin){
     if(ph.name&&STOCK.test(ph.name)){ cut*=0.2; T.push(['bad',`File name looks like a stock or web image (${ph.name.slice(0,40)})`]); }
   }
   const sc=ph.scene;
-  if(sc && sc.dark>0.5 && sc.detail<0.06){ cut*=0.5; T.push(['warn','No surroundings visible: only flames on a plain dark background, like a stock image']); }
+  if(sc && !ph.demo && sc.dark>0.5 && sc.detail<0.06){ cut*=0.5; T.push(['warn','No surroundings visible: only flames on a plain dark background, like a stock image']); }
   if(!ph.demo && !ph.devGps && !(ph.exif&&ph.exif.gps)) T.push(['warn','Your location is off, so this photo cannot be checked against where you are']);
   if(ph.hash){ const hit=SEEN.find(s=>ham(s.h,ph.hash)<=5); if(hit){ cut*=0.2; T.push(['bad',`Same photo as an earlier report${hit.id?' ('+hit.id+')':''}`]); } }
   ph.trust = T; ph.weight = Math.max(0.05, Math.min(1,t)*cut);
@@ -548,7 +548,7 @@ function getLocation(placePin){
   navigator.geolocation.getCurrentPosition(p=>{
     if(!sim) return; const ll=[p.coords.longitude,p.coords.latitude];
     sim.devGps=ll; sim.gpsAcc=p.coords.accuracy; sim.gps='on';
-    if(placePin && !sim.ll && sim.step===0){ endPick(); setPin(ll); sim.pinFromGps=true; } else rescore();
+    if(placePin && !sim.ll && sim.step===0){ setPin(ll); sim.pinFromGps=true; } else rescore(); // picking stays on: a click still moves the pin
     renderSim();
   }, e=>{ if(!sim) return; sim.gps = e.code===1 ? 'denied' : 'fail'; renderSim(); },
   {enableHighAccuracy:true, timeout:12000, maximumAge:30000});
@@ -587,8 +587,10 @@ async function renderCheck(){
   openDrawer(simShell(`<div class="sk blk"></div><div class="sk t w80"></div><div class="sk t w60"></div><p class="note">Finding fire stations, routes, schools and hospitals…</p>`, `<button class="btn ghost" data-back>Back</button><button class="btn primary" disabled>Checking…</button>`));
   bindSim();
   const inc = draftIncident();
-  await locate(inc);
-  if(!sim) return;
+  try{ await locate(inc); }
+  catch(e){ if(!sim||sim.step!==3) return;
+    openDrawer(simShell(`<div class="verdict no">${svg('alert')}<div><b>Could not work out the response</b><small>The road data did not load (${esc(e.message||e)}). Check Settings, data sources, then try again.</small></div></div>`, `<button class="btn ghost" data-back>Back</button>`)); bindSim(); return; }
+  if(!sim || sim.step!==3) return; // the officer went Back while we were checking
   const fireN=inc.photos.filter(p=>p.fire==='fire').length, smokeN=inc.photos.filter(p=>p.fire==='smoke').length, maybe=inc.photos.some(p=>p.fire==='maybe');
   const model = inc.photos.some(p=>p.vis&&p.vis.model);
   const found = fireN+smokeN>0 || (!model && maybe);
@@ -602,17 +604,17 @@ async function renderCheck(){
     foot = `<button class="btn ghost" data-back>Back</button><button class="btn" data-photos>Change photos</button>`;
   } else {
     const a=assess(inc); inc.level=a.level; inc.score=a; inc.actions=plan(inc);
-    const req=inc.actions.filter(x=>x.req&&x.k!=='resolve');
+
     body = `<div class="verdict yes"><div class="sevbig L${a.level}"><b>L${a.level}</b><span>suggested</span></div><div><b>${fireN?`Fire confirmed in ${fireN} of ${inc.photos.length} photo${inc.photos.length>1?'s':''}`:smokeN?`Smoke in ${smokeN} photo${smokeN>1?'s':''}, no flames`:'Colour check only'}</b>
         <small>${TNAME[inc.type]}, ${esc(inc.wardName)}. ${when(inc.t)}</small></div></div>
       <div class="seg full" id="lvlSeg" role="radiogroup" aria-label="Level">${[1,2,3].map(l=>`<button role="radio" data-l="${l}" aria-pressed="${l===a.level}">Level ${l}</button>`).join('')}</div>
       <details class="dsec" open><summary>Why level ${a.level}</summary><ul class="bul">${a.why.map(w=>`<li>${esc(w)}</li>`).join('')}${a.floor.map(w=>`<li class="hl">${esc(w)}</li>`).join('')}</ul>
         <div class="parts"><span>Photos <b>${a.parts.visual}</b>/30</span><span>People <b>${a.parts.life}</b>/40</span><span>Spread <b>${a.parts.spread}</b>/25</span><span>Total <b>${a.score}</b> (L2 from ${FS.settings.l2}, L3 from ${FS.settings.l3})</span></div></details>
-      <details class="dsec"><summary>Photo trust ${Math.round(Math.max(...inc.photos.map(p=>p.weight||0))*100)}%${bad.length?` · ${bad.length} red flag${bad.length>1?'s':''}`:warn.length?` · ${warn.length} to check`:''}</summary>
+      <details class="dsec"><summary>Photo trust ${Math.round(Math.max(...inc.photos.filter(p=>p.fire!=='none').map(p=>p.weight||0))*100)}%${bad.length?` · ${bad.length} red flag${bad.length>1?'s':''}`:warn.length?` · ${warn.length} to check`:''}</summary>
         <p class="note" style="margin:0 0 6px">Starts at 35%. In-app camera +25, camera data +20, recent time +15, photo location near the pin +25, your phone near the pin +15. Red flags cut it. Photo points count in proportion.</p>
         <ul class="trust">${flags.map(([s,t])=>`<li class="${s}">${esc(t)}</li>`).join('')}</ul></details>
       <div class="kv-line"><span>First tender</span><b>${esc(inc.stations[0].n)}, about ${Math.round(inc.stations[0].eta)} min</b></div>
-      <div class="kv-line"><span>Steps required</span><b>${req.length}: ${req.slice(0,4).map(x=>x.title.toLowerCase()).join(', ')}${req.length>4?'…':''}</b></div>
+      <div class="kv-line"><span>Steps required</span><b id="reqLine">${reqText(inc)}</b></div>
       ${needTick?`<label class="choice tick"><input type="checkbox" id="tick"><span><b>I confirmed this report another way</b><small>${!model?'The fire detector did not load, so only a colour check ran.':'A trust check failed.'} Call the reporter or check a camera before raising it.</small></span></label>`:''}`;
     foot = `<button class="btn ghost" data-back>Back</button><button class="btn danger" data-raise ${needTick?'disabled':''}>Raise level <span id="raiseL">${a.level}</span> incident</button>`;
     sim.draft = inc;
@@ -621,10 +623,11 @@ async function renderCheck(){
   const d=$('#drawer');
   const ph=d.querySelector('[data-photos]'); if(ph) ph.onclick=()=>{ sim.step=1; renderSim(); };
   d.querySelectorAll('#lvlSeg button').forEach(b=>b.onclick=()=>{ const l=+b.dataset.l, inc2=sim.draft; inc2.level=l; inc2.officerLevel=l!==inc2.score.level; inc2.actions=plan(inc2);
-    d.querySelectorAll('#lvlSeg button').forEach(x=>x.setAttribute('aria-pressed',String(x===b))); d.querySelector('#raiseL').textContent=l; });
+    d.querySelectorAll('#lvlSeg button').forEach(x=>x.setAttribute('aria-pressed',String(x===b))); d.querySelector('#raiseL').textContent=l; d.querySelector('#reqLine').textContent=reqText(inc2); });
   const tk=d.querySelector('#tick'); if(tk) tk.onchange=()=>{ d.querySelector('[data-raise]').disabled=!tk.checked; };
   const rs=d.querySelector('[data-raise]'); if(rs) rs.onclick=()=>raise(sim.draft, tk&&tk.checked);
 }
+function reqText(inc){ const r=inc.actions.filter(x=>x.req&&x.k!=='resolve'); return `${r.length}: ${r.slice(0,4).map(x=>x.title.toLowerCase()).join(', ')}${r.length>4?'…':''}`; }
 function draftIncident(){
   const floors = +sim.floors || defFloors();
   const people = sim.people!=='' && sim.people!=null ? +sim.people : peopleEstimate(sim.type, floors, sim.t);
@@ -665,7 +668,7 @@ function renderIncident(inc){
   <div class="dbody">
     <div class="sumfacts">
       <div title="${esc(st.n)}"><b>${Math.round(st.eta)} min</b><span>First tender</span></div>
-      <div><b>~${inc.people}</b><span>${inc.peopleGiven?'People inside':'People, estimated'}</span></div>
+      <div><b>~${inc.people}</b><span>${inc.peopleGiven?'People inside':'People (est.)'}</span></div>
       <div title="${h?esc(h.n):''}"><b>${h?Math.round(h.eta)+' min':'—'}</b><span>Nearest hospital</span></div>
       <div><b>${dn}/${rq}</b><span>Steps done</span></div>
     </div>
@@ -752,7 +755,7 @@ async function doAction(inc, a){
 function boot(){
   $('#simBtn').onclick=()=>startSim();
   $('#pickCancel').onclick=()=>{ endPick(); if(sim&&!sim.ll){ sim=null; closeDrawer(); } };
-  addEventListener('keydown',e=>{ if(e.key!=='Escape' || $('#modal').classList.contains('show')) return; if(document.body.classList.contains('drawer-open')){ sim=null; closeDrawer(); } });
+  addEventListener('keydown',e=>{ if(e.key!=='Escape') return; if($('#modal').classList.contains('show')){ $('#modal').classList.remove('show'); return; } if($('#settings').classList.contains('open')) return; if(document.body.classList.contains('drawer-open')){ sim=null; closeDrawer(); } });
   document.addEventListener('fs-show',e=>{ const on=e.detail.detect; Object.values(markers).forEach(m=>m.getElement().style.display=on?'':'none'); placeTags(on?current:null); if(!on && current) closeDrawer(); if(map.getLayer('inc-route')) ['inc-ring','inc-ringl','inc-route-glow','inc-route','inc-junc','inc-poi'].forEach(l=>map.setLayoutProperty(l,'visibility',on?'visible':'none')); });
   renderLive();
   window.FireSightDebug = {INC, assess, plan, tflags, peopleEstimate, readExif, startSim, raise:()=>sim&&sim.draft&&raise(sim.draft,true), sim:()=>sim};

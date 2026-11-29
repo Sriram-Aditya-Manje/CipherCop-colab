@@ -385,6 +385,7 @@ function bind(){
     if(state.show.prevent){ const f=map.queryRenderedFeatures(e.point,{layers:['wardfill']})[0]; if(f) return openWard(f.properties.id); }
     closeSheet();
   });
+  addEventListener('keydown',e=>{ if(e.key==='Escape' && $('#settings').classList.contains('open') && !$('#modal').classList.contains('show')){ $('#settings').classList.remove('open'); $('#settings').setAttribute('aria-hidden','true'); e.stopImmediatePropagation(); } });
   addEventListener('keydown',e=>{ if(e.key==='Escape' && $('#sheet').classList.contains('open') && !$('#modal').classList.contains('show') && !document.body.classList.contains('drawer-open')) closeSheet(); });
   if(mob()) setCollapsed($('#riskCard'), true);
 }

@@ -87,7 +87,7 @@
         try { metrics = await (await fetch('models/metrics.json', { cache: 'no-store' })).json(); } catch (e) { metrics = null; }
         session = s; // ready only once the scores shown in the UI are loaded too
         return true;
-      } catch (e) { failed = String(e && e.message || e); console.warn('[FireSight] model unavailable:', failed); return false; }
+      } catch (e) { failed = String(e && e.message || e); console.warn('[FireSight] model unavailable:', failed); loading = null; return false; } // next photo tries again
     })();
     return loading;
   }

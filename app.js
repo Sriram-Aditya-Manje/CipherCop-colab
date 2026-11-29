@@ -50,10 +50,18 @@ Promise.all([
 }).catch(e=>{ $('#boot .boot-sub').textContent='Could not load map data ('+e.message+'). Reload the page to try again.'; $('#boot').classList.add('err'); });
 
 function basemap(){
-  // dark street map tiles; if they cannot load, our own OSM road lines below still show the streets
-  map.addSource('carto',{type:'raster',tileSize:256,attribution:'© OpenStreetMap contributors © CARTO',
-    tiles:['a','b','c','d'].map(s=>`https://${s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png`)});
-  map.addLayer({id:'carto',type:'raster',source:'carto',paint:{'raster-opacity':0.7}}, 'wardfill');
+  // dark street map tiles with all streets and names; if CARTO fails, fall back to OSM tiles toned down for the dark theme
+  map.addSource('carto',{type:'raster',tileSize:256,maxzoom:19,attribution:'© OpenStreetMap contributors © CARTO',
+    tiles:['a','b','c','d'].map(s=>`https://${s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png`)});
+  map.addLayer({id:'carto',type:'raster',source:'carto',paint:{'raster-opacity':1,'raster-contrast':0.2,'raster-brightness-min':0.04}}, 'wardfill');
+  let fails=0, ok=0, swapped=false;
+  map.on('sourcedata',e=>{ if(e.sourceId==='carto' && e.tile) ok++; });
+  map.on('error',e=>{
+    if(swapped || !e.sourceId || e.sourceId!=='carto' || ++fails<4 || ok>4) return;
+    swapped=true; map.removeLayer('carto'); map.removeSource('carto');
+    map.addSource('osm',{type:'raster',tileSize:256,maxzoom:19,attribution:'© OpenStreetMap contributors',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png']});
+    map.addLayer({id:'osm',type:'raster',source:'osm',paint:{'raster-saturation':-0.9,'raster-brightness-max':0.42,'raster-contrast':0.1,'raster-opacity':0.9}}, 'wardfill');
+  });
 }
 // main roads drawn from our own OSM extract (same graph the simulator routes on)
 function roadLines(){
@@ -70,11 +78,13 @@ function init(){
   map.addSource('roadnet',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
   map.addLayer({id:'roadnet',type:'line',source:'roadnet',layout:{'line-cap':'round','line-join':'round'},paint:{
     'line-color':['match',['get','c'],['motorway','trunk','primary'],'#4A5C78','#34445C'],
+    'line-opacity':['interpolate',['linear'],['zoom'],12,0.9,15,0.25,16,0],
     'line-width':['interpolate',['linear'],['zoom'],10,['match',['get','c'],['motorway','trunk'],1.4,'primary',1,0.5],16,['match',['get','c'],['motorway','trunk'],6,'primary',4.5,2.5]]}});
   map.addSource('wards',{type:'geojson',data:wg,promoteId:'id'});
   map.addLayer({id:'wardfill',type:'fill',source:'wards',paint:{'fill-color':wardColour(),
-    'fill-opacity':['interpolate',['linear'],['zoom'],10,['case',['boolean',['feature-state','sel'],false],0.72,['boolean',['feature-state','hov'],false],0.6,0.46],
-                    15,['case',['boolean',['feature-state','sel'],false],0.3,['boolean',['feature-state','hov'],false],0.24,0.12]]}});
+    'fill-opacity':['interpolate',['linear'],['zoom'],10,['case',['boolean',['feature-state','sel'],false],0.66,['boolean',['feature-state','hov'],false],0.56,0.42],
+                    13,['case',['boolean',['feature-state','sel'],false],0.4,['boolean',['feature-state','hov'],false],0.32,0.24],
+                    15.5,['case',['boolean',['feature-state','sel'],false],0.16,['boolean',['feature-state','hov'],false],0.12,0.07]]}});
   map.addLayer({id:'wardline',type:'line',source:'wards',paint:{
     'line-color':['case',['boolean',['feature-state','sel'],false],'#FFFFFF','#2A3B58'],
     'line-width':['case',['boolean',['feature-state','sel'],false],2.2,0.6]}});

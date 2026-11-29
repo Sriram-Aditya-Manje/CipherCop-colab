@@ -436,6 +436,7 @@ let sim=null, simPin=null;
 const STEPS=['Place','Photos','Details','Check'];
 function startSim(ll){
   FS.closeSheet();
+  if(window.FireDetector) FireDetector.load(); // load the detector only when someone simulates, not on every page view
   if(!FS.state.show.detect) FS.setShow('detect', true);
   sim={step:0, ll:null, ward:null, photos:[], type:'', floors:'', people:'', t:new Date(), source:'Caller photo', trapped:false, hazmat:false, festival:false, cause:'unknown', busy:0};
   if(ll) setPin(ll);

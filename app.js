@@ -49,21 +49,31 @@ Promise.all([
   map.loaded() ? init() : map.on('load', init);
 }).catch(e=>{ $('#boot .boot-sub').textContent='Could not load map data ('+e.message+'). Reload the page to try again.'; $('#boot').classList.add('err'); });
 
+// Street map providers, tried in order if one keeps failing:
+// 1 CARTO dark (free key, restricted to our site), 2 Esri dark grey (no key), 3 OSM toned down.
+// Each has streets under the risk colours and names on top. The CARTO key is a public map key, not a secret.
+const CARTO_KEY = 'cb1_5hye_1_a89dee326542c5737d01b22d';
+const carto = n => [`https://basemaps.cartocdn.com/rastertiles/${n}/{z}/{x}/{y}@2x.png?key=${CARTO_KEY}`];
+const esri = n => [`https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/${n}/MapServer/tile/{z}/{y}/{x}`];
+const PROVIDERS = [
+  {attr:'© OpenStreetMap contributors © CARTO', max:19, base:carto('dark_nolabels'), labels:carto('dark_only_labels'), paint:{'raster-contrast':0.2,'raster-brightness-min':0.04}},
+  {attr:'Esri, HERE, Garmin, © OpenStreetMap contributors', max:16, base:esri('World_Dark_Gray_Base'), labels:esri('World_Dark_Gray_Reference'), paint:{'raster-contrast':0.15}},
+  {attr:'© OpenStreetMap contributors', max:19, base:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], labels:null, paint:{'raster-saturation':-0.9,'raster-brightness-max':0.42,'raster-contrast':0.1,'raster-opacity':0.9}},
+];
+let prov=-1, fails=0, ok=0;
+function useProvider(i){
+  ['base','labels'].forEach(id=>{ if(map.getLayer(id)) map.removeLayer(id); if(map.getSource(id)) map.removeSource(id); });
+  prov=i; fails=0; ok=0; const P=PROVIDERS[i];
+  map.addSource('base',{type:'raster',tileSize:256,maxzoom:P.max,attribution:P.attr,tiles:P.base});
+  map.addLayer({id:'base',type:'raster',source:'base',paint:P.paint}, 'wardfill');
+  if(P.labels){ map.addSource('labels',{type:'raster',tileSize:256,maxzoom:P.max,tiles:P.labels}); map.addLayer({id:'labels',type:'raster',source:'labels'}, 'past'); }
+}
 function basemap(){
-  // Esri dark grey canvas (no key needed): streets underneath the risk colours, area and street names on top.
-  // CARTO now asks for an API key, so it is not used. If Esri fails, fall back to OSM tiles toned down for the dark theme.
-  const esri = n => [`https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/${n}/MapServer/tile/{z}/{y}/{x}`];
-  map.addSource('base',{type:'raster',tileSize:256,maxzoom:16,attribution:'Esri, HERE, Garmin, © OpenStreetMap contributors',tiles:esri('World_Dark_Gray_Base')});
-  map.addLayer({id:'base',type:'raster',source:'base',paint:{'raster-opacity':1,'raster-contrast':0.15}}, 'wardfill');
-  map.addSource('labels',{type:'raster',tileSize:256,maxzoom:16,tiles:esri('World_Dark_Gray_Reference')});
-  map.addLayer({id:'labels',type:'raster',source:'labels',paint:{'raster-opacity':1}}, 'past');
-  let fails=0, ok=0, swapped=false;
+  useProvider(0);
   map.on('sourcedata',e=>{ if(e.sourceId==='base' && e.tile) ok++; });
   map.on('error',e=>{
-    if(swapped || !e.sourceId || (e.sourceId!=='base'&&e.sourceId!=='labels') || ++fails<4 || ok>4) return;
-    swapped=true; ['base','labels'].forEach(id=>{ if(map.getLayer(id)){ map.removeLayer(id); map.removeSource(id); } });
-    map.addSource('osm',{type:'raster',tileSize:256,maxzoom:19,attribution:'© OpenStreetMap contributors',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png']});
-    map.addLayer({id:'osm',type:'raster',source:'osm',paint:{'raster-saturation':-0.9,'raster-brightness-max':0.42,'raster-contrast':0.1,'raster-opacity':0.9}}, 'wardfill');
+    if(!e.sourceId || (e.sourceId!=='base'&&e.sourceId!=='labels') || prov>=PROVIDERS.length-1) return;
+    if(++fails>=4 && ok<5) useProvider(prov+1);
   });
 }
 // main roads drawn from our own OSM extract (same graph the simulator routes on)

@@ -49,18 +49,28 @@ Promise.all([
   map.loaded() ? init() : map.on('load', init);
 }).catch(e=>{ $('#boot .boot-sub').textContent='Could not load map data ('+e.message+'). Reload the page to try again.'; $('#boot').classList.add('err'); });
 
-async function basemap(){
-  try{
-    const ctl=new AbortController(); setTimeout(()=>ctl.abort(),2500);
-    const r=await fetch('https://a.basemaps.cartocdn.com/dark_all/11/1459/931.png',{signal:ctl.signal}); if(!r.ok) return;
-    map.addSource('carto',{type:'raster',tileSize:256,attribution:'© OpenStreetMap contributors © CARTO',
-      tiles:['a','b','c'].map(s=>`https://${s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png`)});
-    map.addLayer({id:'carto',type:'raster',source:'carto',paint:{'raster-opacity':0.62}}, 'wardfill');
-  }catch(e){}
+function basemap(){
+  // dark street map tiles; if they cannot load, our own OSM road lines below still show the streets
+  map.addSource('carto',{type:'raster',tileSize:256,attribution:'© OpenStreetMap contributors © CARTO',
+    tiles:['a','b','c','d'].map(s=>`https://${s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png`)});
+  map.addLayer({id:'carto',type:'raster',source:'carto',paint:{'raster-opacity':0.7}}, 'wardfill');
+}
+// main roads drawn from our own OSM extract (same graph the simulator routes on)
+function roadLines(){
+  load('roads_main').then(j=>{
+    const X=i=>78+j.lon[i]/1e5, Y=i=>17+j.lat[i]/1e5, F=[];
+    for(let i=0,k=0;i<j.e.length;i+=4,k++){ const a=j.e[i], b=j.e[i+1], c=j.classes[j.e[i+3]], mid=(j.pts[k]||[]).map(q=>[78+q[0]/1e5,17+q[1]/1e5]);
+      F.push({type:'Feature',geometry:{type:'LineString',coordinates:[[X(a),Y(a)],...mid,[X(b),Y(b)]]},properties:{c}}); }
+    map.getSource('roadnet').setData({type:'FeatureCollection',features:F});
+  }).catch(()=>{});
 }
 
 function init(){
   const {wg,pl,pf,pois} = data;
+  map.addSource('roadnet',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+  map.addLayer({id:'roadnet',type:'line',source:'roadnet',layout:{'line-cap':'round','line-join':'round'},paint:{
+    'line-color':['match',['get','c'],['motorway','trunk','primary'],'#4A5C78','#34445C'],
+    'line-width':['interpolate',['linear'],['zoom'],10,['match',['get','c'],['motorway','trunk'],1.4,'primary',1,0.5],16,['match',['get','c'],['motorway','trunk'],6,'primary',4.5,2.5]]}});
   map.addSource('wards',{type:'geojson',data:wg,promoteId:'id'});
   map.addLayer({id:'wardfill',type:'fill',source:'wards',paint:{'fill-color':wardColour(),
     'fill-opacity':['interpolate',['linear'],['zoom'],10,['case',['boolean',['feature-state','sel'],false],0.72,['boolean',['feature-state','hov'],false],0.6,0.46],
@@ -68,6 +78,7 @@ function init(){
   map.addLayer({id:'wardline',type:'line',source:'wards',paint:{
     'line-color':['case',['boolean',['feature-state','sel'],false],'#FFFFFF','#2A3B58'],
     'line-width':['case',['boolean',['feature-state','sel'],false],2.2,0.6]}});
+  map.moveLayer('roadnet','wardline');
   // past fires (real, from news)
   map.addSource('past',{type:'geojson',data:pf});
   map.addLayer({id:'past',type:'circle',source:'past',layout:{visibility:'none'},paint:{
@@ -83,7 +94,7 @@ function init(){
   // fire stations (always useful context)
   map.addSource('stations',{type:'geojson',data:{type:'FeatureCollection',features:pois.fire.map(s=>({type:'Feature',geometry:{type:'Point',coordinates:s.ll},properties:{n:s.n}}))}});
   map.addLayer({id:'stations',type:'circle',source:'stations',paint:{'circle-color':'#47C4E8','circle-radius':['interpolate',['linear'],['zoom'],10,3.5,15,7],'circle-stroke-color':'#06202A','circle-stroke-width':1.5}});
-  basemap();
+  basemap(); roadLines();
   renderRiskCard(); renderLegend(); bind(); applyShow();
   FS.ready = true; document.dispatchEvent(new Event('fs-ready'));
   setTimeout(()=>{ $('#boot').classList.add('gone'); setTimeout(()=>$('#boot')&&$('#boot').remove(),600); }, reduce?0:300);

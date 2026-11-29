@@ -8,7 +8,9 @@
  *   TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER   Twilio voice/SMS
  *   TELEGRAM_BOT_TOKEN                                          optional, for tg: targets
  *   ROLE_FIRE, ROLE_TRAFFIC, ROLE_POLICE, ROLE_HOSPITAL, ROLE_PUBLIC, ROLE_POWER
- *       comma-separated targets, each "call:+91XXXXXXXXXX", "sms:+91XXXXXXXXXX" or "tg:<chat id>"
+ *       comma-separated targets, each "call:+91XXXXXXXXXX", "sms:+91XXXXXXXXXX", "wa:+91XXXXXXXXXX" or "tg:<chat id>"
+ *   TWILIO_WHATSAPP_FROM  optional WhatsApp sender for wa: targets (default: Twilio sandbox +14155238886;
+ *                         each phone must first join the sandbox by sending its join code to that number)
  *   ALLOWED_NUMBERS   comma-separated numbers the app may send to directly (custom hospital entry)
  *   DEMO_KEY          optional shared key the app must send in the x-demo-key header
  */
@@ -33,7 +35,7 @@ function twimlFor(text, lang) {
 
 async function twilio(path, form, withFrom = true) {
   const sid = process.env.TWILIO_ACCOUNT_SID, tok = process.env.TWILIO_AUTH_TOKEN;
-  if (!sid || !tok || !process.env.TWILIO_FROM_NUMBER) return { ok: false, error: 'Twilio keys are not set' };
+  if (!sid || !tok || (!process.env.TWILIO_FROM_NUMBER && !form.From)) return { ok: false, error: 'Twilio keys are not set' };
   const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/${path}.json`, {
     method: 'POST',
     headers: { Authorization: 'Basic ' + Buffer.from(`${sid}:${tok}`).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -67,6 +69,10 @@ async function deliver(target, text, lang, base) {
       return { channel, to: mask(to), ...(await placeCall(to, text, lang, base)) };
     }
     if (channel === 'sms') return { channel, to: mask(to), ...(await twilio('Messages', { To: to, Body: text })) };
+    if (channel === 'wa') {
+      const from = 'whatsapp:' + (process.env.TWILIO_WHATSAPP_FROM || '+14155238886');
+      return { channel, to: mask(to), ...(await twilio('Messages', { From: from, To: 'whatsapp:' + to, Body: text }, false)) };
+    }
     if (channel === 'tg') {
       const tok = process.env.TELEGRAM_BOT_TOKEN;
       if (!tok) return { channel, to: mask(to), ok: false, error: 'Telegram bot token is not set' };
@@ -111,7 +117,7 @@ module.exports = async (req, res) => {
   if (to) {
     const allowed = (process.env.ALLOWED_NUMBERS || '').split(',').map(s => s.trim()).filter(Boolean);
     if (!allowed.includes(to)) return res.status(403).json({ error: `Number ending ${to.slice(-4)} is not in ALLOWED_NUMBERS` });
-    if (!['sms', 'call'].includes(channel)) return res.status(400).json({ error: 'Channel must be sms or call' });
+    if (!['sms', 'call', 'wa'].includes(channel)) return res.status(400).json({ error: 'Channel must be sms, call or wa' });
     list = [`${channel}:${to}`];
   } else {
     if (!ROLES.includes(role)) return res.status(400).json({ error: `Unknown role "${role}"` });

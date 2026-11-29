@@ -28,9 +28,14 @@ const REACH_C = ['#2BA36B','#F0B93B','#EE7F2D','#E23B3B'];
 const tierOf = r => r<=15?3:r<=30?2:r<=75?1:0;
 const reachOf = m => m>15?3:m>10?2:m>6?1:0;
 
+/* ---------- settings (kept in this browser only) ---------- */
+const DEFAULTS = {map:'carto', cartoKey:'cb1_5hye_1_a89dee326542c5737d01b22d', notifyUrl:'api/notify', demoKey:'',
+  confPhoto:0.25, confCctv:0.40, l2:38, l3:62, data:{ward_model:'', wards:'', places:'', past_fires:'', pois:'', roads_main:''}};
+const settings = (()=>{ let s={}; try{ s=JSON.parse(localStorage.getItem('fs_settings')||'{}'); }catch(e){} return {...DEFAULTS, ...s, data:{...DEFAULTS.data, ...(s.data||{})}}; })();
+function saveSettings(patch){ Object.assign(settings, patch); try{ localStorage.setItem('fs_settings', JSON.stringify(settings)); }catch(e){} }
 const state = {show:{prevent:true, detect:true}, colour:'fires', places:true, past:false, selWard:null};
 const data = {};
-const FS = window.FS = {state, data, $, $$, esc, reduce, mob, toast, setShow, openWard, closeSheet, cap};
+const FS = window.FS = {state, data, $, $$, esc, reduce, mob, toast, setShow, openWard, closeSheet, cap, settings, saveSettings};
 
 /* ---------- map ---------- */
 const map = new maplibregl.Map({
@@ -40,11 +45,12 @@ const map = new maplibregl.Map({
 });
 FS.map = map; window.map = map;
 map.addControl(new maplibregl.NavigationControl({showCompass:false}), 'bottom-right');
+map.addControl(new maplibregl.GeolocateControl({positionOptions:{enableHighAccuracy:true}, trackUserLocation:false, showAccuracyCircle:true, fitBoundsOptions:{maxZoom:15.5}}), 'bottom-right');
 
 /* ---------- boot ---------- */
 let done=0; const steps=$$('#bootSteps li'); steps[0].classList.add('on');
 function step(k){ const li=$(`#bootSteps li[data-k="${k}"]`); if(!li||li.classList.contains('ok')) return; li.classList.add('ok'); done++; $('#bootBar').style.width=(done/steps.length*100)+'%'; const nx=li.nextElementSibling; nx&&nx.classList.add('on'); }
-const load = (name,k) => fetch(`data/${name}.json`).then(r=>{ if(!r.ok) throw new Error(`${name}.json returned ${r.status}`); return r.json(); }).then(j=>{ k&&step(k); return j; });
+const load = (name,k) => fetch(settings.data[name] || `data/${name}.json`).then(r=>{ if(!r.ok) throw new Error(`${name}.json returned ${r.status}`); return r.json(); }).then(j=>{ k&&step(k); return j; });
 FS.load = load;
 Promise.all([
   Promise.all([load('ward_model'), load('wards')]).then(x=>{ step('w'); return x; }),
@@ -59,8 +65,7 @@ Promise.all([
 // Street map providers, tried in order if one keeps failing:
 // 1 CARTO dark (free key, restricted to our site), 2 Esri dark grey (no key), 3 OSM toned down.
 // Each has streets under the risk colours and names on top. The CARTO key is a public map key, not a secret.
-const CARTO_KEY = 'cb1_5hye_1_a89dee326542c5737d01b22d';
-const carto = n => [`https://basemaps.cartocdn.com/rastertiles/${n}/{z}/{x}/{y}@2x.png?key=${CARTO_KEY}`];
+const carto = n => [`https://basemaps.cartocdn.com/rastertiles/${n}/{z}/{x}/{y}@2x.png?key=${encodeURIComponent(settings.cartoKey||'')}`];
 const esri = n => [`https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/${n}/MapServer/tile/{z}/{y}/{x}`];
 const PROVIDERS_BY = {
   dark:[
@@ -80,8 +85,9 @@ function useProvider(i){
   map.addLayer({id:'base',type:'raster',source:'base',paint:P.paint}, 'wardfill');
   if(P.labels){ map.addSource('labels',{type:'raster',tileSize:256,maxzoom:P.max,tiles:P.labels}); map.addLayer({id:'labels',type:'raster',source:'labels'}, 'past'); }
 }
+const START = {carto:0, esri:1, osm:2};
 function basemap(){
-  useProvider(0);
+  useProvider(START[settings.map]||0);
   map.on('sourcedata',e=>{ if(e.sourceId==='base' && e.tile) ok++; });
   map.on('error',e=>{
     if(!e.sourceId || (e.sourceId!=='base'&&e.sourceId!=='labels') || prov>=PROVIDERS.length-1) return;
@@ -148,10 +154,70 @@ function setTheme(t){
   map.setPaintProperty('past','circle-stroke-color',C.stroke);
   map.setPaintProperty('places','circle-color',['case',['get','shed'],'#9B7BEA',['<=',['get','r'],5],'#FFD27A',C.place]);
   map.setPaintProperty('places','circle-stroke-color',C.stroke);
-  PROVIDERS=PROVIDERS_BY[t]; useProvider(Math.min(prov<0?0:prov, PROVIDERS.length-1));
+  PROVIDERS=PROVIDERS_BY[t]; useProvider(prov<0 ? (START[settings.map]||0) : prov);
   renderLegend(); if(state.selWard) openWard(state.selWard); renderRiskCard();
 }
 FS.setTheme = setTheme;
+
+/* ---------- settings panel ---------- */
+const DATA_INFO = [
+  ['ward_model','Ward risk model','Hybrid model on 554 reported fires, 2016 to 2025 (news: TOI, Telangana Today, Hans India, NewsMeter)'],
+  ['wards','Ward boundaries','GHMC wards, OpenStreetMap (ODbL)'],
+  ['places','Risky places','OpenStreetMap places + shed-like buildings from GHSL / Open Buildings'],
+  ['past_fires','Past fires','559 fires geocoded from news reports'],
+  ['pois','Fire stations, police, hospitals, schools','OpenCity 2018 (fire stations) + OpenStreetMap'],
+  ['roads_main','Roads for routing','OpenStreetMap main roads']];
+function openSettings(){
+  const S=settings, el=$('#settings');
+  el.innerHTML=`<header class="dhead"><div><h2>Settings</h2><p>Saved in this browser only. Phone numbers and alert service keys live on the server.</p></div><button class="x" data-close aria-label="Close">×</button></header>
+  <div class="dbody">
+    <section class="sset"><h3>Street map</h3>
+      <div class="field"><label for="sMap">Map provider</label><select class="inp" id="sMap">
+        <option value="carto" ${S.map==='carto'?'selected':''}>CARTO (needs a free key)</option><option value="esri" ${S.map==='esri'?'selected':''}>Esri grey canvas (no key)</option><option value="osm" ${S.map==='osm'?'selected':''}>OpenStreetMap (no key)</option></select></div>
+      <div class="field"><label for="sCarto">CARTO API key</label><input class="inp mono" id="sCarto" value="${esc(S.cartoKey)}" autocomplete="off" spellcheck="false"><small class="muted">Free at carto.com/basemaps/apikey. Restrict it to this site's address.</small></div>
+    </section>
+    <section class="sset"><h3>Alerts</h3>
+      <div class="field"><label for="sNotify">Alert service address</label><input class="inp mono" id="sNotify" value="${esc(S.notifyUrl)}" spellcheck="false"></div>
+      <div class="field"><label for="sKey">Demo key</label><input class="inp" id="sKey" type="password" value="${esc(S.demoKey)}" autocomplete="off"><small class="muted">Only if DEMO_KEY is set on the server.</small></div>
+      <button class="btn small" id="sTest">Test alert service</button> <span id="sTestOut" class="muted"></span>
+      <p class="note">Twilio, WhatsApp and Telegram keys and the phone numbers for each role are set as environment variables in Vercel, never here, so they are not exposed in the browser.</p>
+    </section>
+    <section class="sset"><h3>Fire detector</h3>
+      <div class="row2"><div class="field"><label for="sConfP">Photo confidence</label><input class="inp" id="sConfP" type="number" min="0.05" max="0.95" step="0.05" value="${S.confPhoto}"></div>
+      <div class="field"><label for="sConfC">CCTV confidence</label><input class="inp" id="sConfC" type="number" min="0.05" max="0.95" step="0.05" value="${S.confCctv}"></div></div>
+      <small class="muted">Lower finds more fires but more false alarms. Tested best: 0.25 for photos, 0.40 for CCTV.</small>
+    </section>
+    <section class="sset"><h3>Incident levels</h3>
+      <div class="row2"><div class="field"><label for="sL2">Level 2 from (points)</label><input class="inp" id="sL2" type="number" min="10" max="90" value="${S.l2}"></div>
+      <div class="field"><label for="sL3">Level 3 from (points)</label><input class="inp" id="sL3" type="number" min="20" max="95" value="${S.l3}"></div></div>
+    </section>
+    <section class="sset"><h3>Data sources</h3>
+      ${DATA_INFO.map(([k,n,src])=>`<div class="field"><label for="sD_${k}">${n}</label><small class="muted">${src}</small><input class="inp mono" id="sD_${k}" placeholder="data/${k}.json (built in)" value="${esc(S.data[k])}" spellcheck="false"></div>`).join('')}
+      <p class="note">To use your own data, give a web address to a JSON file in the same format. Leave empty for the built-in file. The page reloads to use them. Rebuild the built-in files with scripts/build-firesight-data.py.</p>
+    </section>
+  </div>
+  <footer class="dfoot"><button class="btn primary" id="sSave">Save</button><button class="btn ghost" id="sReset">Reset to defaults</button></footer>`;
+  el.classList.add('open'); el.setAttribute('aria-hidden','false');
+  const close=()=>{ el.classList.remove('open'); el.setAttribute('aria-hidden','true'); };
+  el.querySelector('[data-close]').onclick=close;
+  el.querySelector('#sTest').onclick=async()=>{ const out=$('#sTestOut'); out.textContent='Checking…';
+    try{ const r=await fetch(el.querySelector('#sNotify').value,{cache:'no-store'}); const j=await r.json();
+      const roles=Object.entries(j.roles||{}).filter(([,v])=>v.length).map(([k,v])=>`${k.toLowerCase()} (${v.join(', ')})`);
+      out.textContent = j.service ? `Connected. ${roles.length?'Set up: '+roles.join('; '):'No phones set yet.'}${j.keyRequired?' Needs a demo key.':''}` : 'Reached, but it is not the alert service.'; }
+    catch(e){ out.textContent='Not reachable. Alerts will be logged only.'; } };
+  el.querySelector('#sReset').onclick=()=>{ try{ localStorage.removeItem('fs_settings'); }catch(e){} location.reload(); };
+  el.querySelector('#sSave').onclick=()=>{
+    const v=id=>el.querySelector(id).value.trim(), num=(id,lo,hi,d)=>{ const x=parseFloat(v(id)); return isFinite(x)?Math.min(hi,Math.max(lo,x)):d; };
+    const before=JSON.stringify([settings.map,settings.cartoKey,settings.data]);
+    const l2=num('#sL2',10,90,38), l3=Math.max(l2+1, num('#sL3',20,95,62));
+    saveSettings({map:v('#sMap'), cartoKey:v('#sCarto'), notifyUrl:v('#sNotify')||'api/notify', demoKey:el.querySelector('#sKey').value,
+      confPhoto:num('#sConfP',0.05,0.95,0.25), confCctv:num('#sConfC',0.05,0.95,0.4), l2, l3,
+      data:Object.fromEntries(DATA_INFO.map(([k])=>[k, v('#sD_'+k)]))});
+    FS.resetBackend && FS.resetBackend();
+    if(JSON.stringify([settings.map,settings.cartoKey,settings.data])!==before){ toast('Saved. Reloading to use the new map or data…'); setTimeout(()=>location.reload(),900); }
+    else { toast('Settings saved', null, true); close(); }
+  };
+}
 
 /* ---------- show / hide (chips) ---------- */
 function setShow(k, on){ state.show[k]=on; applyShow(); }
@@ -297,6 +363,7 @@ function pastPopup(ll, p){
 function bind(){
   $$('.chip[data-show]').forEach(b=>b.onclick=()=>setShow(b.dataset.show, !state.show[b.dataset.show]));
   $('#themeBtn').onclick=()=>setTheme(theme==='light'?'dark':'light'); setTheme(theme);
+  $('#setBtn').onclick=openSettings;
   $$('.float.card > .phead').forEach(b=>b.onclick=()=>setCollapsed(b.parentElement, !b.parentElement.classList.contains('collapsed')));
   const tip=new maplibregl.Popup({closeButton:false,offset:10,className:'tip'}); let hov=null;
   map.on('mousemove','wardfill',e=>{

@@ -229,3 +229,35 @@ html[data-theme=light] #drawer .btn.primary{background:var(--text);color:#fff;bo
 html[data-theme=light] #drawer .btn.primary:hover{background:#24344D}
 html[data-theme=light] .stepper li.done i:after{border-color:#fff}
 .btn.cam{display:inline-flex;align-items:center;gap:6px;cursor:pointer}.btn.cam svg{width:14px;height:14px}
+
+/* ---------- generic logo ---------- */
+.mark svg{width:24px;height:24px;fill:rgba(226,59,59,.16);stroke:var(--l3);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.mark.sm svg{width:17px;height:17px}
+
+/* ---------- settings ---------- */
+#settings{position:absolute;z-index:30;top:56px;right:0;bottom:0;width:480px;max-width:100%;background:var(--base);border-left:1px solid var(--line);box-shadow:var(--shadow);transform:translateX(105%);transition:transform .3s var(--ease);display:flex;flex-direction:column;overflow:auto}
+#settings.open{transform:none}
+.sset{display:grid;gap:10px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.sset:last-child{border-bottom:0}
+.sset h3{margin:2px 0 0;font-size:13px;font-weight:600}
+.sset .field small{font-size:11.5px}
+.sset .field{gap:4px}
+#sTestOut{font-size:12.5px}
+#settings .btn.primary{background:var(--text);color:var(--ink);border-color:var(--text)}
+html[data-theme=light] #settings .btn.primary{color:#fff}
+@media (max-width:760px){ #settings{top:auto;height:88%;width:auto;left:0;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;transform:translateY(105%)} #settings.open{transform:none} }
+
+/* ---------- map controls: bigger and easy to hit ---------- */
+.maplibregl-ctrl-bottom-right{bottom:24px;right:12px}
+.maplibregl-ctrl-group{border-radius:12px!important;box-shadow:var(--shadow)!important;overflow:hidden}
+.maplibregl-ctrl-group button{width:42px!important;height:42px!important}
+.maplibregl-ctrl-group button + button{border-top:1px solid var(--line)!important}
+.maplibregl-ctrl-geolocate .maplibregl-ctrl-icon{transform:scale(1.15)}
+body.drawer-open .maplibregl-ctrl-bottom-right{right:532px}
+@media (max-width:760px){ .maplibregl-ctrl-bottom-right{bottom:auto;top:50%;transform:translateY(-50%)} body.drawer-open .maplibregl-ctrl-bottom-right{right:12px} }
+
+/* ---------- labels for the places a response uses ---------- */
+.tagpin{display:flex;flex-direction:column;align-items:flex-start;padding:4px 8px;cursor:default;max-width:190px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tagpin.ps{border-left:3px solid #9B7BEA}.tagpin.hosp{border-left:3px solid var(--ok)}.tagpin.school{border-left:3px solid var(--l1)}.tagpin.fuel{border-left:3px solid var(--bad)}
+html[data-theme=light] .rmk{box-shadow:0 4px 12px rgba(16,28,48,.18)}
+.ritem.fly{cursor:pointer}.ritem.fly:hover{border-color:var(--line2)}

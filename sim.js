@@ -153,36 +153,43 @@ const STOCK = /istock|shutterstock|getty|adobestock|stock[-_ ]?(photo|image)|dre
 async function checkPhoto(ph, pin){
   // 1. fire detector (falls back to a colour check, clearly labelled, if the model cannot load)
   let vis = null;
-  if(window.FireDetector){ try{ vis = await FireDetector.detect(ph.src, FireDetector.CONF); }catch(e){ vis=null; } }
+  if(window.FireDetector){ try{ vis = await FireDetector.detect(ph.src, ph.demo ? (+FS.settings.confCctv||FireDetector.CONF_CCTV) : (+FS.settings.confPhoto||FireDetector.CONF)); }catch(e){ vis=null; } }
   if(!vis) vis = await colourCheck(ph.src);
   ph.vis = vis;
   if(!vis) ph.fire = 'error';
   else if(vis.model){ const f=vis.boxes.some(b=>b.cls===1), s=vis.boxes.some(b=>b.cls===0); ph.fire = f?'fire':s?'smoke':'none'; ph.shown = await annotate(ph.src, vis); }
   else ph.fire = vis.fire>3 ? 'maybe' : 'none';
-  // 2. trust signals: each lowers or keeps the photo's weight in the level score
-  const T=[]; const now=Date.now(); let w=1;
-  if(ph.demo){ T.push(['ok',`Simulated CCTV feed ${ph.demo}`]); T.push(['ok','Camera position is the pinned spot']); }
+  // 2. trust score. Starts low and is earned: in-app camera, camera data, a recent time and a location
+  //    near the pin each add to it; red flags then cut it. Photo points in the level = detector points x trust.
+  const T=[]; const now=Date.now(); let t=0.35, cut=1;
+  if(ph.demo){ t=1; T.push(['ok',`Simulated CCTV feed ${ph.demo}`]); T.push(['ok','Camera position is the pinned spot']); }
   else {
     const ex=ph.exif, cam=ex&&(ex.make||ex.model);
-    if(ph.live) T.push(['ok','Taken with the in-app camera just now']);
-    if(cam) T.push(['ok',`Camera data: ${[ex.make,ex.model].filter(Boolean).join(' ')}`]);
-    else if(!ph.live){ w*=0.5; T.push(['warn', ph.mime==='image/png' ? 'PNG with no camera data: often a screenshot or web image' : 'No camera data: downloaded, forwarded or screenshot']); }
+    if(ph.live){ t+=0.25; T.push(['ok','Taken with the in-app camera just now (+25)']); }
+    if(cam){ t+=0.2; T.push(['ok',`Camera data: ${[ex.make,ex.model].filter(Boolean).join(' ')} (+20)`]); }
+    else if(!ph.live) T.push(['warn', ph.mime==='image/png' ? 'PNG with no camera data: often a screenshot or web image' : 'No camera data: downloaded, forwarded or screenshot']);
     const dt=ex&&exifDate(ex.dto||ex.dt);
-    if(dt){ const mins=(now-dt)/60000;
-      if(mins<-10){ w*=0.3; T.push(['bad','Photo time is in the future: phone clock wrong or edited']); }
-      else if(mins<=120) T.push(['ok',`Taken ${mins<1?'just now':Math.round(mins)+' min ago'}`]);
-      else { w*=0.7; T.push(['warn',`Taken ${mins<2880?Math.round(mins/60)+' hours':Math.round(mins/1440)+' days'} ago, may be an old photo`]); } }
-    const gps = (ex&&ex.gps) || ph.devGps;
-    if(gps){ const d=metres(gps, pin), by=ex&&ex.gps?'Taken':'Reporter\'s phone is';
-      if(d<=300) T.push(['ok',`${by} ${fmtM(d)} from the pin`]); else if(d<=2000){ w*=0.7; T.push(['warn',`${by} ${fmtM(d)} from the pin`]); } else { w*=0.2; T.push(['bad',`${by} ${fmtM(d)} away from the pin`]); } }
-    if(ex&&ex.software&&/photoshop|gimp|snapseed|canva|picsart|lightroom|facetune|editor/i.test(ex.software)){ w*=0.7; T.push(['warn',`Edited in ${ex.software}`]); }
-    if(ph.name&&STOCK.test(ph.name)){ w*=0.2; T.push(['bad',`File name looks like a stock or web image (${ph.name.slice(0,40)})`]); }
+    if(ph.live) t+=0.15;
+    else if(dt){ const mins=(now-dt)/60000;
+      if(mins<-10){ cut*=0.3; T.push(['bad','Photo time is in the future: phone clock wrong or edited']); }
+      else if(mins<=120){ t+=0.15; T.push(['ok',`Taken ${mins<1?'just now':Math.round(mins)+' min ago'} (+15)`]); }
+      else { cut*=0.7; T.push(['warn',`Taken ${mins<2880?Math.round(mins/60)+' hours':Math.round(mins/1440)+' days'} ago, may be an old photo`]); } }
+    if(ex&&ex.gps){ const d=metres(ex.gps, pin);
+      if(d<=300){ t+=0.25; T.push(['ok',`Photo location is ${fmtM(d)} from the pin (+25)`]); }
+      else if(d<=2000){ t+=0.05; T.push(['warn',`Photo location is ${fmtM(d)} from the pin`]); }
+      else { cut*=0.2; T.push(['bad',`Photo was taken ${fmtM(d)} away from the pin`]); } }
+    if(ph.devGps){ const d=metres(ph.devGps, pin);
+      if(d<=300){ t+=0.15; T.push(['ok',`Reporter's phone is ${fmtM(d)} from the pin (+15)`]); }
+      else if(d<=2000) T.push(['warn',`Reporter's phone is ${fmtM(d)} from the pin`]);
+      else { cut*=0.5; T.push(['bad',`Reporter's phone is ${fmtM(d)} away from the pin`]); } }
+    if(ex&&ex.software&&/photoshop|gimp|snapseed|canva|picsart|lightroom|facetune|editor/i.test(ex.software)){ cut*=0.7; T.push(['warn',`Edited in ${ex.software}`]); }
+    if(ph.name&&STOCK.test(ph.name)){ cut*=0.2; T.push(['bad',`File name looks like a stock or web image (${ph.name.slice(0,40)})`]); }
   }
   if(ph.fire==='fire'||ph.fire==='smoke'){ const sc=await scene(ph.src, (ph.vis&&ph.vis.boxes)||[]);
-    if(sc && sc.dark>0.5 && sc.detail<0.06){ w*=0.5; T.push(['warn','No surroundings visible: only flames on a plain dark background, like a stock image']); } }
+    if(sc && sc.dark>0.5 && sc.detail<0.06){ cut*=0.5; T.push(['warn','No surroundings visible: only flames on a plain dark background, like a stock image']); } }
   ph.hash = await dhash(ph.src);
-  if(ph.hash){ const hit=SEEN.find(s=>ham(s.h,ph.hash)<=5); if(hit){ w*=0.2; T.push(['bad',`Same photo as an earlier report${hit.id?' ('+hit.id+')':''}`]); } }
-  ph.trust = T; ph.weight = Math.max(0.1, w);
+  if(ph.hash){ const hit=SEEN.find(s=>ham(s.h,ph.hash)<=5); if(hit){ cut*=0.2; T.push(['bad',`Same photo as an earlier report${hit.id?' ('+hit.id+')':''}`]); } }
+  ph.trust = T; ph.weight = Math.max(0.05, Math.min(1,t)*cut);
 }
 
 /* =========================================================
@@ -251,7 +258,8 @@ function assess(inc){
   const life = Math.min(40, Math.log1p(p)/Math.log1p(200)*24 + Math.min(11,(inc.floors||1)*1.6) + (inc.trapped?12:0) + (tf.night&&RESID.has(inc.type)?4:0));
   const spread = Math.min(25, (HAZ[inc.type]??4) + (inc.hazmat?6:0) + (inc.near.fuel.some(f=>f.d<150)?5:0) + (inc.festival?3:0) + (inc.access>60?4:0));
   const score = Math.round(visual+life+spread);
-  let level = score>=62?3:score>=38?2:1; const floor=[];
+  const S=FS.settings, L2=+S.l2||38, L3=+S.l3||62;
+  let level = score>=L3?3:score>=L2?2:1; const floor=[];
   const l3ok = p>=50 || inc.trapped || inc.hazmat || (HAZ[inc.type]??0)>=8 || (inc.floors||1)>=5;
   if(level===3 && !l3ok){ level=2; floor.push('Kept at level 2: no sign of many people, trapped people or a hazardous place. Raise it if you know more'); }
   if(inc.trapped && level<2){ level=2; floor.push('People trapped: at least level 2'); }
@@ -373,14 +381,28 @@ function ensureOverlay(){
   map.addLayer({id:'inc-route-glow',type:'line',source:'inc',filter:['==',['get','k'],'route'],layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#47C4E8','line-width':9,'line-opacity':.18}});
   map.addLayer({id:'inc-route',type:'line',source:'inc',filter:['==',['get','k'],'route'],layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#47C4E8','line-width':3.2}});
   map.addLayer({id:'inc-junc',type:'circle',source:'inc',filter:['==',['get','k'],'junc'],paint:{'circle-radius':4,'circle-color':['case',['get','on'],'#27B26B','#0B1320'],'circle-stroke-color':'#27B26B','circle-stroke-width':1.5}});
-  map.addLayer({id:'inc-poi',type:'circle',source:'inc',filter:['==',['get','k'],'poi'],paint:{'circle-radius':6,'circle-color':['match',['get','t'],'school','#F0B93B','hosp','#27B26B','fuel','#FF6B5E','#9B7BEA'],'circle-stroke-color':'#0B1320','circle-stroke-width':1.5}});
+  map.addLayer({id:'inc-poi',type:'circle',source:'inc',filter:['==',['get','k'],'poi'],paint:{'circle-radius':7,'circle-color':['match',['get','t'],'school','#F0B93B','hosp','#27B26B','fuel','#FF6B5E','fire','#47C4E8','#9B7BEA'],'circle-stroke-color':'#0B1320','circle-stroke-width':1.5}});
   const tip=new maplibregl.Popup({closeButton:false,offset:10,className:'tip'});
   map.on('mouseenter','inc-poi',e=>{ tip.setLngLat(e.lngLat).setHTML(esc(e.features[0].properties.n)).addTo(map); });
   map.on('mouseleave','inc-poi',()=>tip.remove());
 }
 function ring(ll,r){ const c=[], k=Math.cos(ll[1]*Math.PI/180)*111320; for(let i=0;i<=48;i++){ const t=i/48*2*Math.PI; c.push([ll[0]+r*Math.cos(t)/k, ll[1]+r*Math.sin(t)/111320]); } return c; }
+let tagM=[];
+function placeTags(inc){
+  tagM.forEach(m=>m.remove()); tagM=[];
+  if(!inc || !FS.state.show.detect) return;
+  const L=[], n=Math.min(inc.stations.length, inc.level);
+  inc.stations.slice(0,n).forEach(s=>L.push(['fire',s.n,`Fire station · ${Math.round(s.eta)} min`,s.ll]));
+  inc.hosp.slice(0,2).forEach(s=>L.push(['hosp',s.n,`Hospital · ${Math.round(s.eta)} min`,s.ll]));
+  inc.police.slice(0,1).forEach(s=>L.push(['ps',s.n,`Police · ${Math.round(s.eta)} min`,s.ll]));
+  [...inc.near.school, ...inc.near.routeSchool].slice(0,6).forEach(s=>L.push(['school',s.n,'School',s.ll]));
+  inc.near.fuel.slice(0,2).forEach(s=>L.push(['fuel',s.n,`Fuel station · ${fmtM(s.d)}`,s.ll]));
+  for(const [k,nm,sub,ll] of L){ const el=document.createElement('div'); el.className=`rmk tagpin ${k}`; el.innerHTML=`${esc(nm)}<small>${esc(sub)}</small>`;
+    tagM.push(new maplibregl.Marker({element:el,anchor:'left',offset:[10,0]}).setLngLat(ll).addTo(map)); }
+}
+FS.placeTags = () => placeTags(current);
 function drawIncident(inc){
-  ensureOverlay();
+  ensureOverlay(); placeTags(inc);
   if(!inc){ map.getSource('inc').setData({type:'FeatureCollection',features:[]}); return; }
   const F=[], ev=inc.actions.find(a=>a.k==='evac');
   F.push({type:'Feature',geometry:{type:'LineString',coordinates:inc.route.coords},properties:{k:'route'}});
@@ -389,6 +411,8 @@ function drawIncident(inc){
   [...inc.near.school, ...inc.near.routeSchool].forEach(s=>F.push({type:'Feature',geometry:{type:'Point',coordinates:s.ll},properties:{k:'poi',t:'school',n:s.n}}));
   inc.hosp.slice(0,2).forEach(s=>F.push({type:'Feature',geometry:{type:'Point',coordinates:s.ll},properties:{k:'poi',t:'hosp',n:s.n}}));
   inc.near.fuel.forEach(s=>F.push({type:'Feature',geometry:{type:'Point',coordinates:s.ll},properties:{k:'poi',t:'fuel',n:s.n}}));
+  inc.police.slice(0,1).forEach(s=>F.push({type:'Feature',geometry:{type:'Point',coordinates:s.ll},properties:{k:'poi',t:'ps',n:s.n}}));
+  inc.stations.slice(0,Math.min(inc.stations.length,inc.level)).forEach(s=>F.push({type:'Feature',geometry:{type:'Point',coordinates:s.ll},properties:{k:'poi',t:'fire',n:s.n}}));
   map.getSource('inc').setData({type:'FeatureCollection',features:F});
 }
 
@@ -398,6 +422,7 @@ function drawIncident(inc){
 function openDrawer(html){ const d=$('#drawer'); d.classList.remove('peek'); d.innerHTML=html; d.classList.add('open'); d.setAttribute('aria-hidden','false'); document.body.classList.add('drawer-open'); d.scrollTop=0; }
 function closeDrawer(){ const d=$('#drawer'); d.classList.remove('open'); d.setAttribute('aria-hidden','true'); document.body.classList.remove('drawer-open'); current=null; drawIncident(null); endPick(); if(simPin){ simPin.remove(); simPin=null; } }
 FS.closeDrawer = closeDrawer;
+FS.resetBackend = () => { NB=null; };
 
 /* =========================================================
    Simulator wizard
@@ -487,7 +512,7 @@ function photoRow(p,i){
   const bad=(p.trust||[]).filter(t=>t[0]==='bad').length, warn=(p.trust||[]).filter(t=>t[0]==='warn').length;
   return `<div class="ph ${p.fire||'wait'}"><img src="${p.shown||p.src}" alt="Photo ${i+1}">
     <div class="ph-info"><div class="ph-top"><span class="tagx ${fire[0]}">${fire[1]}${p.vis&&p.vis.model&&p.vis.top?` ${(p.vis.top.score*100).toFixed(0)}%`:''}</span>
-      ${p.trust?`<span class="tagx ${bad?'r':warn?'a':'g'}">${bad?bad+' red flag'+(bad>1?'s':''):warn?warn+' to check':'Trust checks pass'}</span>`:''}
+      ${p.trust?`<span class="tagx ${p.weight>=0.7?'g':p.weight>=0.4?'a':'r'}" title="How much this photo counts towards the level">Trust ${Math.round(p.weight*100)}%</span>${bad?`<span class="tagx r">${bad} red flag${bad>1?'s':''}</span>`:''}`:''}
       <button class="x sm" data-rm="${i}" aria-label="Remove photo">×</button></div>
       ${p.trust?`<ul class="trust">${p.trust.map(([s,t])=>`<li class="${s}">${esc(t)}</li>`).join('')}</ul>`:'<div class="sk t w60"></div><div class="sk t w40"></div>'}</div></div>`;
 }
@@ -565,8 +590,9 @@ async function renderCheck(){
         <small>${TNAME[inc.type]}, ${esc(inc.wardName)}. ${when(inc.t)}</small></div></div>
       <div class="seg full" id="lvlSeg" role="radiogroup" aria-label="Level">${[1,2,3].map(l=>`<button role="radio" data-l="${l}" aria-pressed="${l===a.level}">Level ${l}</button>`).join('')}</div>
       <details class="dsec" open><summary>Why level ${a.level}</summary><ul class="bul">${a.why.map(w=>`<li>${esc(w)}</li>`).join('')}${a.floor.map(w=>`<li class="hl">${esc(w)}</li>`).join('')}</ul>
-        <div class="parts"><span>Photos <b>${a.parts.visual}</b>/30</span><span>People <b>${a.parts.life}</b>/40</span><span>Spread <b>${a.parts.spread}</b>/25</span><span>Total <b>${a.score}</b> (L2 from 38, L3 from 62)</span></div></details>
-      <details class="dsec"><summary>Trust checks: ${bad.length?`${bad.length} red flag${bad.length>1?'s':''}`:warn.length?`${warn.length} to check`:'all pass'}</summary>
+        <div class="parts"><span>Photos <b>${a.parts.visual}</b>/30</span><span>People <b>${a.parts.life}</b>/40</span><span>Spread <b>${a.parts.spread}</b>/25</span><span>Total <b>${a.score}</b> (L2 from ${FS.settings.l2}, L3 from ${FS.settings.l3})</span></div></details>
+      <details class="dsec"><summary>Photo trust ${Math.round(Math.max(...inc.photos.map(p=>p.weight||0))*100)}%${bad.length?` · ${bad.length} red flag${bad.length>1?'s':''}`:warn.length?` · ${warn.length} to check`:''}</summary>
+        <p class="note" style="margin:0 0 6px">Starts at 35%. In-app camera +25, camera data +20, recent time +15, photo location near the pin +25, your phone near the pin +15. Red flags cut it. Photo points count in proportion.</p>
         <ul class="trust">${flags.map(([s,t])=>`<li class="${s}">${esc(t)}</li>`).join('')}</ul></details>
       <div class="kv-line"><span>First tender</span><b>${esc(inc.stations[0].n)}, about ${Math.round(inc.stations[0].eta)} min</b></div>
       <div class="kv-line"><span>Steps required</span><b>${req.length}: ${req.slice(0,4).map(x=>x.title.toLowerCase()).join(', ')}${req.length>4?'…':''}</b></div>
@@ -634,9 +660,9 @@ function renderIncident(inc){
     <details class="dsec"><summary>Photos (${inc.photos.length})</summary><div class="thumbs big">${inc.photos.map(p=>`<figure><img src="${p.shown||p.src}" alt=""><figcaption>${p.fire==='fire'?'Fire found':p.fire==='smoke'?'Smoke only':'No fire'}${p.demo?' · '+p.demo+' (simulated)':''}</figcaption></figure>`).join('')}</div>
       <p class="note">${window.FireDetector?esc(FireDetector.describe()):'Fire detector'}. Runs on this device; photos are not uploaded.</p></details>
     <details class="dsec"><summary>Who responds</summary><div class="resp">
-      ${inc.stations.slice(0,4).map((s,i)=>`<div class="ritem"><span class="ic">${svg('truck')}</span><span><b>${esc(s.n)}</b><small>${i===0?'Nearest by road':fmtM(s.d)+' away'}</small></span><span class="r"><b>${Math.round(s.eta)} min</b></span></div>`).join('')}
-      ${inc.hosp.slice(0,2).map(s=>`<div class="ritem"><span class="ic">${svg('cross')}</span><span><b>${esc(s.n)}</b><small>Hospital</small></span><span class="r"><b>${Math.round(s.eta)} min</b></span></div>`).join('')}
-      ${inc.police.slice(0,1).map(s=>`<div class="ritem"><span class="ic">${svg('shield')}</span><span><b>${esc(s.n)}</b><small>Police</small></span><span class="r"><b>${Math.round(s.eta)} min</b></span></div>`).join('')}
+      ${inc.stations.slice(0,4).map((s,i)=>`<div class="ritem fly" data-ll="${s.ll.join(',')}" role="button" tabindex="0"><span class="ic">${svg('truck')}</span><span><b>${esc(s.n)}</b><small>${i===0?'Nearest by road':fmtM(s.d)+' away'}</small></span><span class="r"><b>${Math.round(s.eta)} min</b></span></div>`).join('')}
+      ${inc.hosp.slice(0,2).map(s=>`<div class="ritem fly" data-ll="${s.ll.join(',')}" role="button" tabindex="0"><span class="ic">${svg('cross')}</span><span><b>${esc(s.n)}</b><small>Hospital</small></span><span class="r"><b>${Math.round(s.eta)} min</b></span></div>`).join('')}
+      ${inc.police.slice(0,1).map(s=>`<div class="ritem fly" data-ll="${s.ll.join(',')}" role="button" tabindex="0"><span class="ic">${svg('shield')}</span><span><b>${esc(s.n)}</b><small>Police</small></span><span class="r"><b>${Math.round(s.eta)} min</b></span></div>`).join('')}
     </div><p class="note">Drive times are estimates on OSM roads at typical city speeds, not live traffic.</p></details>
     <details class="dsec"><summary>Nearby</summary><div class="kvs">
       <div class="kv"><span>Schools within 500 m or on the tender route</span><b>${[...inc.near.school,...inc.near.routeSchool].map(s=>esc(s.n)).join(', ')||'None'}</b></div>
@@ -651,6 +677,7 @@ function renderIncident(inc){
   const d=$('#drawer');
   d.querySelector('[data-close]').onclick=closeDrawer;
   d.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>doAction(inc, inc.actions.find(a=>a.k===b.dataset.act)));
+  d.querySelectorAll('.ritem.fly').forEach(b=>{ const go=()=>{ const ll=b.dataset.ll.split(',').map(Number); const bb=new maplibregl.LngLatBounds(inc.ll,inc.ll).extend(ll); map.fitBounds(bb,{padding:FS.fitPad(),maxZoom:16,duration:reduce?0:900}); }; b.onclick=go; b.onkeydown=e=>{ if(e.key==='Enter') go(); }; });
 }
 function actRow(inc,a){
   const done=inc.done[a.k];
@@ -660,12 +687,13 @@ function actRow(inc,a){
 
 /* ---------- alert delivery (real if the SurgeForce alert service is running, else simulated) ---------- */
 let NB=null;
-async function backend(){ if(NB) return NB; try{ const r=await fetch('api/notify',{cache:'no-store'}); const j=await r.json(); NB=j&&j.service?{ok:true,...j}:{ok:false}; }catch(e){ NB={ok:false}; } return NB; }
+const NURL = () => FS.settings.notifyUrl || 'api/notify';
+async function backend(){ if(NB) return NB; try{ const r=await fetch(NURL(),{cache:'no-store'}); const j=await r.json(); NB=j&&j.service?{ok:true,...j}:{ok:false}; }catch(e){ NB={ok:false}; } return NB; }
 const ROLE = {dispatch:'FIRE', ambulance:'HOSPITAL', hospital:'HOSPITAL', police:'POLICE', corridor:'TRAFFIC', evac:'PUBLIC', smoke:'PUBLIC', schools:'PUBLIC', power:'POWER'};
-let demoKey=''; try{ demoKey=localStorage.getItem('fs_demo_key')||''; }catch(e){}
+
 async function deliver(role, text){
   const b=await backend(); if(!b.ok || !role){ await wait(500); return 'Simulated: logged only'; }
-  try{ const r=await fetch('api/notify',{method:'POST',headers:{'content-type':'application/json','x-demo-key':demoKey},body:JSON.stringify({role,text,lang:'en'})}); const j=await r.json().catch(()=>({}));
+  try{ const r=await fetch(NURL(),{method:'POST',headers:{'content-type':'application/json','x-demo-key':FS.settings.demoKey||''},body:JSON.stringify({role,text,lang:'en'})}); const j=await r.json().catch(()=>({}));
     if(!r.ok) return `Failed: ${j.error||r.status}`; return j.results&&j.results.length?j.results.map(x=>`${x.ok?'sent':'failed'} to ${x.to}`).join(', '):'Logged: no demo phone set for this role'; }
   catch(e){ return 'Failed: alert service not reachable'; }
 }
@@ -688,13 +716,13 @@ async function doAction(inc, a){
   m.innerHTML=`<div class="mbox" role="dialog" aria-modal="true" aria-labelledby="mt"><div><h2 id="mt">${esc(a.title)}</h2><p class="lead">${esc(a.sub)}</p></div>
     ${a.to.length?`<div class="resp">${a.to.slice(0,6).map(([k,v])=>`<div class="ritem" style="padding:8px 10px"><span><small>${esc(k)}</small><b>${esc(v)}</b></span></div>`).join('')}${a.to.length>6?`<p class="note">and ${a.to.length-6} more</p>`:''}</div>`:''}
     <div class="field"><label for="mtext">Message</label><textarea class="inp" id="mtext">${esc(message(inc,a))}</textarea></div>
-    ${NB&&NB.ok&&NB.keyRequired&&ROLE[a.k]?`<div class="field"><label for="dk">Demo key</label><input class="inp" id="dk" type="password" autocomplete="off" value="${esc(demoKey)}"></div>`:''}
+    ${NB&&NB.ok&&NB.keyRequired&&ROLE[a.k]&&!FS.settings.demoKey?`<div class="field"><label for="dk">Demo key</label><input class="inp" id="dk" type="password" autocomplete="off"></div>`:''}
     <p class="note" style="margin:0">Simulation: only sent if the SurgeForce alert service is running with demo phones set. Otherwise it is logged.</p>
     <div class="mbtns"><button class="btn ghost" id="mno">Cancel</button><button class="btn ${a.k==='resolve'?'go':'danger'}" id="myes">${a.k==='resolve'?'Close incident':'Confirm and send'}</button></div></div>`;
   const close=()=>{ m.classList.remove('show'); };
   m.querySelector('#mno').onclick=close; m.onclick=e=>{ if(e.target===m) close(); };
   m.querySelector('#myes').onclick=async e=>{ const b=e.currentTarget; b.disabled=true; b.textContent='Sending…'; const text=m.querySelector('#mtext').value;
-    const k=m.querySelector('#dk'); if(k){ demoKey=k.value; try{ localStorage.setItem('fs_demo_key',demoKey); }catch(_){} }
+    const k=m.querySelector('#dk'); if(k&&k.value) FS.saveSettings({demoKey:k.value});
     const res=await deliver(ROLE[a.k], text); close();
     inc.done[a.k]=true; log(inc, `${a.title}: ${res}`, res.startsWith('Failed')?'err':'sim');
     if(a.k==='resolve'){ inc.status='resolved'; refreshMarker(inc); }
@@ -708,7 +736,7 @@ function boot(){
   $('#simBtn').onclick=()=>startSim();
   $('#pickCancel').onclick=()=>{ endPick(); if(sim&&!sim.ll){ sim=null; closeDrawer(); } };
   addEventListener('keydown',e=>{ if(e.key!=='Escape' || $('#modal').classList.contains('show')) return; if(document.body.classList.contains('drawer-open')){ sim=null; closeDrawer(); } });
-  document.addEventListener('fs-show',e=>{ const on=e.detail.detect; Object.values(markers).forEach(m=>m.getElement().style.display=on?'':'none'); if(!on && current) closeDrawer(); if(map.getLayer('inc-route')) ['inc-ring','inc-ringl','inc-route-glow','inc-route','inc-junc','inc-poi'].forEach(l=>map.setLayoutProperty(l,'visibility',on?'visible':'none')); });
+  document.addEventListener('fs-show',e=>{ const on=e.detail.detect; Object.values(markers).forEach(m=>m.getElement().style.display=on?'':'none'); placeTags(on?current:null); if(!on && current) closeDrawer(); if(map.getLayer('inc-route')) ['inc-ring','inc-ringl','inc-route-glow','inc-route','inc-junc','inc-poi'].forEach(l=>map.setLayoutProperty(l,'visibility',on?'visible':'none')); });
   renderLive();
   window.FireSightDebug = {INC, assess, plan, tflags, peopleEstimate, readExif, startSim, raise:()=>sim&&sim.draft&&raise(sim.draft,true), sim:()=>sim};
 }

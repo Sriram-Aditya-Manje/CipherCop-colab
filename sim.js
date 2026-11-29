@@ -159,7 +159,12 @@ async function checkPhoto(ph, pin){
   if(!vis) ph.fire = 'error';
   else if(vis.model){ const f=vis.boxes.some(b=>b.cls===1), s=vis.boxes.some(b=>b.cls===0); ph.fire = f?'fire':s?'smoke':'none'; ph.shown = await annotate(ph.src, vis); }
   else ph.fire = vis.fire>3 ? 'maybe' : 'none';
-  // 2. trust score. Starts low and is earned: in-app camera, camera data, a recent time and a location
+  ph.scene = (ph.fire==='fire'||ph.fire==='smoke') ? await scene(ph.src, (ph.vis&&ph.vis.boxes)||[]) : null;
+  ph.hash = await dhash(ph.src);
+  trustOf(ph, pin);
+}
+function trustOf(ph, pin){
+  // Trust starts low and is earned: in-app camera, camera data, a recent time and a location
   //    near the pin each add to it; red flags then cut it. Photo points in the level = detector points x trust.
   const T=[]; const now=Date.now(); let t=0.35, cut=1;
   if(ph.demo){ t=1; T.push(['ok',`Simulated CCTV feed ${ph.demo}`]); T.push(['ok','Camera position is the pinned spot']); }
@@ -185,9 +190,9 @@ async function checkPhoto(ph, pin){
     if(ex&&ex.software&&/photoshop|gimp|snapseed|canva|picsart|lightroom|facetune|editor/i.test(ex.software)){ cut*=0.7; T.push(['warn',`Edited in ${ex.software}`]); }
     if(ph.name&&STOCK.test(ph.name)){ cut*=0.2; T.push(['bad',`File name looks like a stock or web image (${ph.name.slice(0,40)})`]); }
   }
-  if(ph.fire==='fire'||ph.fire==='smoke'){ const sc=await scene(ph.src, (ph.vis&&ph.vis.boxes)||[]);
-    if(sc && sc.dark>0.5 && sc.detail<0.06){ cut*=0.5; T.push(['warn','No surroundings visible: only flames on a plain dark background, like a stock image']); } }
-  ph.hash = await dhash(ph.src);
+  const sc=ph.scene;
+  if(sc && sc.dark>0.5 && sc.detail<0.06){ cut*=0.5; T.push(['warn','No surroundings visible: only flames on a plain dark background, like a stock image']); }
+  if(!ph.demo && !ph.devGps && !(ph.exif&&ph.exif.gps)) T.push(['warn','Your location is off, so this photo cannot be checked against where you are']);
   if(ph.hash){ const hit=SEEN.find(s=>ham(s.h,ph.hash)<=5); if(hit){ cut*=0.2; T.push(['bad',`Same photo as an earlier report${hit.id?' ('+hit.id+')':''}`]); } }
   ph.trust = T; ph.weight = Math.max(0.05, Math.min(1,t)*cut);
 }
@@ -436,14 +441,16 @@ function startSim(ll){
   if(ll) setPin(ll);
   renderSim();
   if(!ll) beginPick();
+  getLocation(true);
 }
 FS.startSim = startSim;
 function beginPick(){ FS.picking = ll => { setPin([ll.lng, ll.lat]); renderSim(); }; $('#pickBar').classList.add('show'); map.getCanvas().style.cursor='crosshair'; document.body.classList.add('picking'); }
 function endPick(){ FS.picking=null; $('#pickBar').classList.remove('show'); map.getCanvas().style.cursor=''; document.body.classList.remove('picking'); }
+function rescore(){ if(!sim||!sim.ll) return; sim.photos.forEach(p=>{ if(p.trust){ if(!p.devGps&&sim.devGps&&!p.demo) p.devGps=sim.devGps; trustOf(p, sim.ll); } }); }
 function setPin(ll){
-  sim.ll=ll; sim.ward=FS.wardAt(ll);
+  sim.ll=ll; sim.ward=FS.wardAt(ll); rescore();
   if(!simPin){ const el=document.createElement('div'); el.className='simpin'; el.innerHTML=svg('pin'); simPin=new maplibregl.Marker({element:el,anchor:'bottom',draggable:true}).setLngLat(ll).addTo(map);
-    simPin.on('dragend',()=>{ const p=simPin.getLngLat(); sim.ll=[p.lng,p.lat]; sim.ward=FS.wardAt(sim.ll); guessType(); renderSim(); }); }
+    simPin.on('dragend',()=>{ const p=simPin.getLngLat(); sim.ll=[p.lng,p.lat]; sim.ward=FS.wardAt(sim.ll); rescore(); guessType(); renderSim(); }); }
   else simPin.setLngLat(ll);
   guessType();
   if(map.getZoom()<14.5) map.easeTo({center:ll, zoom:15, duration:reduce?0:900, padding:FS.fitPad()});
@@ -468,17 +475,15 @@ function renderSim(){
   if(sim.step===0){
     body = sim.ll ? `<div class="placecard">${svg('pin')}<div><b>${esc(sim.ward?sim.ward.name:'Outside GHMC wards')}</b><small>${sim.ll[1].toFixed(5)}, ${sim.ll[0].toFixed(5)}${sim.near?` · near ${esc(sim.near.n||TNAME[sim.near.t]||'')}`:''}</small></div></div>
         ${sim.ward?`<p class="note">Ward risk rank #${sim.ward.rank} of ${data.wm.wards.length}. Fire tender reach about ${Math.round(sim.ward.resp)} min.</p>`:'<p class="note">Outside the wards we model. Responders still work; ward risk is not shown.</p>'}
-        ${sim.gpsAcc?`<p class="hint">From your phone's GPS, accurate to about ${Math.round(sim.gpsAcc)} m.</p>`:''}
-        <p class="hint">Drag the pin or click the map to move it.</p>
-        <button class="btn small ghost" data-gps>${svg('pin')}Use my current location</button>`
-      : `<div class="bigprompt">${svg('pin')}<p><b>Click the map where the fire is.</b><br>Anywhere in Hyderabad. You can drag the pin after.</p></div>
-         <button class="btn small" data-gps>${svg('pin')}Use my current location</button>`;
-    if(sim.gpsMsg) body += `<p class="hint">${esc(sim.gpsMsg)}</p>`;
+        <p class="hint">${sim.pinFromGps?'Placed at your location. ':''}Drag the pin or click the map to move it.</p>`
+      : `<div class="bigprompt">${svg('pin')}<p><b>Click the map where the fire is.</b><br>Anywhere in Hyderabad. You can drag the pin after.</p></div>`;
+    body += locLine();
     foot = `${back}<button class="btn primary" data-next ${sim.ll?'':'disabled'}>Next: add photos</button>`;
   }
   if(sim.step===1){
     body = `<label class="drop" id="drop"><input type="file" accept="image/*" multiple hidden id="files">${svg('img')}<b>Add photos of the fire</b><small>Drop files here or click. Up to 5. They stay on this device.</small></label>
       <div class="demo-row"><label class="btn small cam"><input type="file" accept="image/*" capture="environment" hidden id="cam">${svg('img')}Take photo now</label><button class="btn small ghost" data-demo="fire">Use 3 demo CCTV frames</button><button class="btn small ghost" data-demo="nofire">Demo frame with no fire</button></div>
+      ${locLine()}
       <div class="ph-list">${sim.photos.map((p,i)=>photoRow(p,i)).join('')}</div>
       <p class="note">Each photo is checked for fire and smoke by the fire detector (YOLO11n, trained on 21,527 images) and for signs it is old, from elsewhere or re-used. These are signals, not proof: no tool here can tell an AI-made photo from a real one.</p>`;
     const ok = sim.photos.length && !sim.busy;
@@ -533,17 +538,27 @@ function addDemo(kind){
     sim.photos.push(ph); sim.busy++; checkPhoto(ph, sim.ll).then(()=>{ sim.busy--; renderSim(); }); }
   sim.source='CCTV camera'; renderSim();
 }
-// Phone or laptop location (browser asks permission; needs https). Sets the pin and is kept as a trust signal.
-function locateMe(btn){
-  if(!navigator.geolocation){ sim.gpsMsg='This browser cannot share location.'; return renderSim(); }
-  btn.disabled=true; btn.lastChild.textContent='Finding you…';
+// Phone or laptop location, asked for as soon as the simulator opens (browser permission; needs https).
+// Used to drop the pin where you are and to check photos were taken near the fire.
+function getLocation(placePin){
+  if(!sim) return;
+  if(!navigator.geolocation){ sim.gps='na'; return renderSim(); }
+  sim.gps='busy'; renderSim();
   navigator.geolocation.getCurrentPosition(p=>{
     if(!sim) return; const ll=[p.coords.longitude,p.coords.latitude];
-    sim.devGps=ll; sim.gpsAcc=p.coords.accuracy; sim.gpsMsg='';
-    if(!(ll[1]>17.1&&ll[1]<17.8&&ll[0]>78.1&&ll[0]<78.9)) sim.gpsMsg='You seem to be outside Hyderabad. The pin is still placed at your location.';
-    setPin(ll); renderSim();
-  }, e=>{ if(!sim) return; sim.gpsMsg = e.code===1 ? 'Location permission was denied. Allow it in the browser, or click the map instead.' : 'Could not get your location. Click the map instead.'; renderSim(); },
-  {enableHighAccuracy:true, timeout:10000, maximumAge:30000});
+    sim.devGps=ll; sim.gpsAcc=p.coords.accuracy; sim.gps='on';
+    if(placePin && !sim.ll && sim.step===0){ endPick(); setPin(ll); sim.pinFromGps=true; } else rescore();
+    renderSim();
+  }, e=>{ if(!sim) return; sim.gps = e.code===1 ? 'denied' : 'fail'; renderSim(); },
+  {enableHighAccuracy:true, timeout:12000, maximumAge:30000});
+}
+function locLine(){
+  const g=sim.gps;
+  if(g==='on'){ const d=sim.ll?metres(sim.devGps, sim.ll):null;
+    return `<div class="locline on">${svg('pin')}<span>Your location is on, about ±${Math.round(sim.gpsAcc)} m${d!=null&&d>30?` · ${fmtM(d)} from the pin`:''}</span>${d!=null&&d>30&&sim.step===0?`<button class="linkbtn" data-here>Put pin here</button>`:''}</div>`; }
+  if(g==='busy') return `<div class="locline">${svg('pin')}<span>Finding your location…</span></div>`;
+  const why = g==='denied' ? 'Location is blocked in this browser' : g==='na' ? 'This browser cannot share location' : 'Location is off';
+  return `<div class="locline off">${svg('pin')}<span>${why}. Photos can't be checked against where you are.</span>${g!=='na'?`<button class="linkbtn" data-locate>Turn on</button>`:''}</div>`;
 }
 function bindSim(){
   const d=$('#drawer');
@@ -551,11 +566,12 @@ function bindSim(){
   const bk=d.querySelector('[data-back]'); if(bk) bk.onclick=()=>{ readForm(); sim.step--; if(sim.step===0) beginPick(); renderSim(); };
   const nx=d.querySelector('[data-next]'); if(nx) nx.onclick=()=>{ readForm(); if(sim.step===0) endPick(); sim.step++; renderSim(); };
   const fi=d.querySelector('#files'); if(fi) fi.onchange=e=>addFiles(e.target.files);
-  const cm=d.querySelector('#cam'); if(cm){ cm.onclick=()=>{ if(navigator.geolocation) navigator.geolocation.getCurrentPosition(p=>{ sim.devGps=[p.coords.longitude,p.coords.latitude]; },()=>{}, {enableHighAccuracy:true,timeout:8000,maximumAge:60000}); };
+  const cm=d.querySelector('#cam'); if(cm){ 
     cm.onchange=e=>addFiles(e.target.files, true); }
   const dr=d.querySelector('#drop'); if(dr){ dr.ondragover=e=>{ e.preventDefault(); dr.classList.add('over'); }; dr.ondragleave=()=>dr.classList.remove('over'); dr.ondrop=e=>{ e.preventDefault(); dr.classList.remove('over'); addFiles(e.dataTransfer.files); }; }
   d.querySelectorAll('[data-demo]').forEach(b=>b.onclick=()=>addDemo(b.dataset.demo));
-  d.querySelectorAll('[data-gps]').forEach(b=>b.onclick=()=>locateMe(b));
+  d.querySelectorAll('[data-locate]').forEach(b=>b.onclick=()=>getLocation(sim.step===0));
+  d.querySelectorAll('[data-here]').forEach(b=>b.onclick=()=>{ setPin(sim.devGps); sim.pinFromGps=true; renderSim(); });
   d.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{ sim.photos.splice(+b.dataset.rm,1); renderSim(); });
   const ft=d.querySelector('#ftype'); if(ft) ft.onchange=()=>{ readForm(); sim.typeSet=true; renderSim(); };
   ['#ftime','#ffloors'].forEach(s=>{ const el=d.querySelector(s); if(el) el.oninput=()=>{ readForm(); const p=d.querySelector('#fpeople'); if(p) p.placeholder=`About ${peopleEstimate(sim.type||'shop', +sim.floors||defFloors(), sim.t)}`; }; });

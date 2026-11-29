@@ -261,3 +261,13 @@ body.drawer-open .maplibregl-ctrl-bottom-right{right:532px}
 .tagpin.ps{border-left:3px solid #9B7BEA}.tagpin.hosp{border-left:3px solid var(--ok)}.tagpin.school{border-left:3px solid var(--l1)}.tagpin.fuel{border-left:3px solid var(--bad)}
 html[data-theme=light] .rmk{box-shadow:0 4px 12px rgba(16,28,48,.18)}
 .ritem.fly{cursor:pointer}.ritem.fly:hover{border-color:var(--line2)}
+
+/* ---------- location status line (compact) ---------- */
+.locline{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--mute);padding:8px 10px;border-radius:var(--r-md);background:var(--raised);border:1px solid var(--line)}
+.locline svg{width:15px;height:15px;flex:none}
+.locline.on svg{color:var(--ok)}.locline.off svg{color:var(--warn)}
+.locline span{flex:1;min-width:0}
+.linkbtn{border:0;background:none;color:var(--text);font-weight:600;font-size:12.5px;cursor:pointer;padding:2px 4px;text-decoration:underline;text-underline-offset:3px;flex:none}
+.dbody .btn svg{width:15px;height:15px}
+/* map my-location button: same size as zoom buttons, not larger */
+.maplibregl-ctrl-geolocate .maplibregl-ctrl-icon{transform:none}

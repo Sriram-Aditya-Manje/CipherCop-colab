@@ -52,13 +52,16 @@ Promise.all([
 function basemap(){
   // dark street map tiles with all streets and names; if CARTO fails, fall back to OSM tiles toned down for the dark theme
   map.addSource('carto',{type:'raster',tileSize:256,maxzoom:19,attribution:'© OpenStreetMap contributors © CARTO',
-    tiles:['a','b','c','d'].map(s=>`https://${s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png`)});
+    tiles:['a','b','c','d'].map(s=>`https://${s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}@2x.png`)});
   map.addLayer({id:'carto',type:'raster',source:'carto',paint:{'raster-opacity':1,'raster-contrast':0.2,'raster-brightness-min':0.04}}, 'wardfill');
+  // area and street names on top of the risk colours, so you can tell where you are without clicking
+  map.addSource('labels',{type:'raster',tileSize:256,maxzoom:19,tiles:['a','b','c','d'].map(s=>`https://${s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}@2x.png`)});
+  map.addLayer({id:'labels',type:'raster',source:'labels',paint:{'raster-opacity':1}}, 'past');
   let fails=0, ok=0, swapped=false;
   map.on('sourcedata',e=>{ if(e.sourceId==='carto' && e.tile) ok++; });
   map.on('error',e=>{
     if(swapped || !e.sourceId || e.sourceId!=='carto' || ++fails<4 || ok>4) return;
-    swapped=true; map.removeLayer('carto'); map.removeSource('carto');
+    swapped=true; map.removeLayer('carto'); map.removeSource('carto'); if(map.getLayer('labels')){ map.removeLayer('labels'); map.removeSource('labels'); }
     map.addSource('osm',{type:'raster',tileSize:256,maxzoom:19,attribution:'© OpenStreetMap contributors',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png']});
     map.addLayer({id:'osm',type:'raster',source:'osm',paint:{'raster-saturation':-0.9,'raster-brightness-max':0.42,'raster-contrast':0.1,'raster-opacity':0.9}}, 'wardfill');
   });

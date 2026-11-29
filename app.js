@@ -16,7 +16,14 @@ const rr = x => (x>=1?'+':'')+Math.round((x-1)*100)+'%';
 const cap = s => s ? s[0].toUpperCase()+s.slice(1) : s;
 
 /* ---------- colours (original FireSight palette) ---------- */
+const THEMES = {
+  dark:{bg:'#0B1320', rest:'#22324A', wardLine:'#2A3B58', sel:'#FFFFFF', roadMain:'#4A5C78', road:'#34445C', stroke:'#0B1320', place:'#C9D4E3'},
+  light:{bg:'#EEF1F5', rest:'#D3DBE6', wardLine:'#A9B6C8', sel:'#0F1B2D', roadMain:'#9AA8BB', road:'#B9C4D2', stroke:'#FFFFFF', place:'#526177'}};
+let theme = (()=>{ try{ const t=localStorage.getItem('fs_theme'); if(t==='light'||t==='dark') return t; }catch(e){} return matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'; })();
+document.documentElement.dataset.theme = theme;
+const TC = () => THEMES[theme];
 const TIER_C = ['#22324A','#F0B93B','#EE7F2D','#E23B3B'];
+TIER_C[0] = TC().rest;
 const REACH_C = ['#2BA36B','#F0B93B','#EE7F2D','#E23B3B'];
 const tierOf = r => r<=15?3:r<=30?2:r<=75?1:0;
 const reachOf = m => m>15?3:m>10?2:m>6?1:0;
@@ -28,7 +35,7 @@ const FS = window.FS = {state, data, $, $$, esc, reduce, mob, toast, setShow, op
 /* ---------- map ---------- */
 const map = new maplibregl.Map({
   container:'map',
-  style:{version:8, sources:{}, layers:[{id:'bg',type:'background',paint:{'background-color':'#0B1320'}}]},
+  style:{version:8, sources:{}, layers:[{id:'bg',type:'background',paint:{'background-color':TC().bg}}]},
   center:[78.455,17.405], zoom:mob()?10.2:11, maxZoom:18, attributionControl:false
 });
 FS.map = map; window.map = map;
@@ -55,11 +62,16 @@ Promise.all([
 const CARTO_KEY = 'cb1_5hye_1_a89dee326542c5737d01b22d';
 const carto = n => [`https://basemaps.cartocdn.com/rastertiles/${n}/{z}/{x}/{y}@2x.png?key=${CARTO_KEY}`];
 const esri = n => [`https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/${n}/MapServer/tile/{z}/{y}/{x}`];
-const PROVIDERS = [
+const PROVIDERS_BY = {
+  dark:[
   {attr:'© OpenStreetMap contributors © CARTO', max:19, base:carto('dark_nolabels'), labels:carto('dark_only_labels'), paint:{'raster-contrast':0.2,'raster-brightness-min':0.04}},
   {attr:'Esri, HERE, Garmin, © OpenStreetMap contributors', max:16, base:esri('World_Dark_Gray_Base'), labels:esri('World_Dark_Gray_Reference'), paint:{'raster-contrast':0.15}},
-  {attr:'© OpenStreetMap contributors', max:19, base:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], labels:null, paint:{'raster-saturation':-0.9,'raster-brightness-max':0.42,'raster-contrast':0.1,'raster-opacity':0.9}},
-];
+  {attr:'© OpenStreetMap contributors', max:19, base:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], labels:null, paint:{'raster-saturation':-0.9,'raster-brightness-max':0.42,'raster-contrast':0.1,'raster-opacity':0.9}}],
+  light:[
+  {attr:'© OpenStreetMap contributors © CARTO', max:19, base:carto('light_nolabels'), labels:carto('light_only_labels'), paint:{}},
+  {attr:'Esri, HERE, Garmin, © OpenStreetMap contributors', max:16, base:esri('World_Light_Gray_Base'), labels:esri('World_Light_Gray_Reference'), paint:{}},
+  {attr:'© OpenStreetMap contributors', max:19, base:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], labels:null, paint:{'raster-saturation':-0.6,'raster-opacity':0.9}}]};
+let PROVIDERS = PROVIDERS_BY[theme];
 let prov=-1, fails=0, ok=0;
 function useProvider(i){
   ['base','labels'].forEach(id=>{ if(map.getLayer(id)) map.removeLayer(id); if(map.getSource(id)) map.removeSource(id); });
@@ -90,7 +102,7 @@ function init(){
   const {wg,pl,pf,pois} = data;
   map.addSource('roadnet',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
   map.addLayer({id:'roadnet',type:'line',source:'roadnet',layout:{'line-cap':'round','line-join':'round'},paint:{
-    'line-color':['match',['get','c'],['motorway','trunk','primary'],'#4A5C78','#34445C'],
+    'line-color':['match',['get','c'],['motorway','trunk','primary'],TC().roadMain,TC().road],
     'line-opacity':['interpolate',['linear'],['zoom'],12,0.9,15,0.25,16,0],
     'line-width':['interpolate',['linear'],['zoom'],10,['match',['get','c'],['motorway','trunk'],1.4,'primary',1,0.5],16,['match',['get','c'],['motorway','trunk'],6,'primary',4.5,2.5]]}});
   map.addSource('wards',{type:'geojson',data:wg,promoteId:'id'});
@@ -99,20 +111,20 @@ function init(){
                     13,['case',['boolean',['feature-state','sel'],false],0.4,['boolean',['feature-state','hov'],false],0.32,0.24],
                     15.5,['case',['boolean',['feature-state','sel'],false],0.16,['boolean',['feature-state','hov'],false],0.12,0.07]]}});
   map.addLayer({id:'wardline',type:'line',source:'wards',paint:{
-    'line-color':['case',['boolean',['feature-state','sel'],false],'#FFFFFF','#2A3B58'],
+    'line-color':['case',['boolean',['feature-state','sel'],false],TC().sel,TC().wardLine],
     'line-width':['case',['boolean',['feature-state','sel'],false],2.2,0.6]}});
   map.moveLayer('roadnet','wardline');
   // past fires (real, from news)
   map.addSource('past',{type:'geojson',data:pf});
   map.addLayer({id:'past',type:'circle',source:'past',layout:{visibility:'none'},paint:{
-    'circle-color':'#FF6B5E','circle-opacity':.85,'circle-stroke-color':'#0B1320','circle-stroke-width':1,
+    'circle-color':'#FF6B5E','circle-opacity':.85,'circle-stroke-color':TC().stroke,'circle-stroke-width':1,
     'circle-radius':['interpolate',['linear'],['zoom'],10,2.2,15,6]}});
   // risky places in the top 35 wards
   map.addSource('places',{type:'geojson',data:pl});
   map.addLayer({id:'places',type:'circle',source:'places',minzoom:12,paint:{
-    'circle-color':['case',['get','shed'],'#9B7BEA',['<=',['get','r'],5],'#FFD27A','#C9D4E3'],
+    'circle-color':['case',['get','shed'],'#9B7BEA',['<=',['get','r'],5],'#FFD27A',TC().place],
     'circle-radius':['interpolate',['linear'],['zoom'],12,['case',['<=',['get','r'],5],4,2.2],16,['case',['<=',['get','r'],5],8,5]],
-    'circle-stroke-color':'#0B1320','circle-stroke-width':1,
+    'circle-stroke-color':TC().stroke,'circle-stroke-width':1,
     'circle-opacity':['interpolate',['linear'],['zoom'],12,0,12.6,0.95]}});
   // fire stations (always useful context)
   map.addSource('stations',{type:'geojson',data:{type:'FeatureCollection',features:pois.fire.map(s=>({type:'Feature',geometry:{type:'Point',coordinates:s.ll},properties:{n:s.n}}))}});
@@ -122,6 +134,24 @@ function init(){
   FS.ready = true; document.dispatchEvent(new Event('fs-ready'));
   setTimeout(()=>{ $('#boot').classList.add('gone'); setTimeout(()=>$('#boot')&&$('#boot').remove(),600); }, reduce?0:300);
 }
+
+/* ---------- light / dark ---------- */
+function setTheme(t){
+  theme=t; document.documentElement.dataset.theme=t; try{ localStorage.setItem('fs_theme',t); }catch(e){}
+  const b=$('#themeBtn'); if(b){ b.setAttribute('aria-pressed',String(t==='light')); b.title=t==='light'?'Switch to dark map':'Switch to light map'; }
+  if(!map.getLayer('wardfill')) return;
+  const C=TC(); TIER_C[0]=C.rest;
+  map.setPaintProperty('bg','background-color',C.bg);
+  map.setPaintProperty('wardfill','fill-color',wardColour());
+  map.setPaintProperty('wardline','line-color',['case',['boolean',['feature-state','sel'],false],C.sel,C.wardLine]);
+  map.setPaintProperty('roadnet','line-color',['match',['get','c'],['motorway','trunk','primary'],C.roadMain,C.road]);
+  map.setPaintProperty('past','circle-stroke-color',C.stroke);
+  map.setPaintProperty('places','circle-color',['case',['get','shed'],'#9B7BEA',['<=',['get','r'],5],'#FFD27A',C.place]);
+  map.setPaintProperty('places','circle-stroke-color',C.stroke);
+  PROVIDERS=PROVIDERS_BY[t]; useProvider(Math.min(prov<0?0:prov, PROVIDERS.length-1));
+  renderLegend(); if(state.selWard) openWard(state.selWard); renderRiskCard();
+}
+FS.setTheme = setTheme;
 
 /* ---------- show / hide (chips) ---------- */
 function setShow(k, on){ state.show[k]=on; applyShow(); }
@@ -266,6 +296,7 @@ function pastPopup(ll, p){
 /* ---------- events ---------- */
 function bind(){
   $$('.chip[data-show]').forEach(b=>b.onclick=()=>setShow(b.dataset.show, !state.show[b.dataset.show]));
+  $('#themeBtn').onclick=()=>setTheme(theme==='light'?'dark':'light'); setTheme(theme);
   $$('.float.card > .phead').forEach(b=>b.onclick=()=>setCollapsed(b.parentElement, !b.parentElement.classList.contains('collapsed')));
   const tip=new maplibregl.Popup({closeButton:false,offset:10,className:'tip'}); let hov=null;
   map.on('mousemove','wardfill',e=>{

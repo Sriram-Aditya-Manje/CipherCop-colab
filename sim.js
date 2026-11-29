@@ -426,7 +426,7 @@ function renderSim(){
     body = `<label class="drop" id="drop"><input type="file" accept="image/*" multiple hidden id="files">${svg('img')}<b>Add photos of the fire</b><small>Drop files here or click. Up to 5. They stay on this device.</small></label>
       <div class="demo-row"><button class="btn small" data-demo="fire">Use 3 demo CCTV frames</button><button class="btn small ghost" data-demo="nofire">Demo frame with no fire</button></div>
       <div class="ph-list">${sim.photos.map((p,i)=>photoRow(p,i)).join('')}</div>
-      <p class="note">Each photo is checked for fire and smoke by the FireSight detector (YOLO11n, trained on 21,527 images) and for signs it is old, from elsewhere or re-used. These are signals, not proof: no tool here can tell an AI-made photo from a real one.</p>`;
+      <p class="note">Each photo is checked for fire and smoke by the fire detector (YOLO11n, trained on 21,527 images) and for signs it is old, from elsewhere or re-used. These are signals, not proof: no tool here can tell an AI-made photo from a real one.</p>`;
     const ok = sim.photos.length && !sim.busy;
     foot = `${back}<button class="btn primary" data-next ${ok?'':'disabled'}>${sim.busy?'Checking photos…':'Next: details'}</button>`;
   }
@@ -613,7 +613,7 @@ function actRow(inc,a){
   return `<button class="act ${done?'done':''} ${a.skip?'skip':''}" data-act="${a.k}" ${done||inc.status!=='active'?'disabled':''}><span class="ic">${svg(a.ic)}</span><span><b>${esc(a.title)}</b><small>${esc(a.sub)}</small>${a.why&&!done?`<small class="why2">${esc(a.why)}</small>`:''}</span><span class="st">${st}</span></button>`;
 }
 
-/* ---------- alert delivery (real if the FireSight alert service is running, else simulated) ---------- */
+/* ---------- alert delivery (real if the SurgeForce alert service is running, else simulated) ---------- */
 let NB=null;
 async function backend(){ if(NB) return NB; try{ const r=await fetch('api/notify',{cache:'no-store'}); const j=await r.json(); NB=j&&j.service?{ok:true,...j}:{ok:false}; }catch(e){ NB={ok:false}; } return NB; }
 const ROLE = {dispatch:'FIRE', ambulance:'HOSPITAL', hospital:'HOSPITAL', police:'POLICE', corridor:'TRAFFIC', evac:'PUBLIC', smoke:'PUBLIC', schools:'PUBLIC', power:'POWER'};
@@ -625,16 +625,16 @@ async function deliver(role, text){
   catch(e){ return 'Failed: alert service not reachable'; }
 }
 function message(inc,a){
-  const gps=`${inc.ll[1].toFixed(5)}, ${inc.ll[0].toFixed(5)}`, base=`FireSight SIMULATION. Level ${inc.level} fire: ${inc.place}, ${inc.wardName}. GPS ${gps}.`;
+  const gps=`${inc.ll[1].toFixed(5)}, ${inc.ll[0].toFixed(5)}`, base=`SurgeForce SIMULATION. Level ${inc.level} fire: ${inc.place}, ${inc.wardName}. GPS ${gps}.`;
   return ({dispatch:`${base} About ${inc.people} people inside${inc.trapped?', people trapped':''}. Respond now.${inc.floors>=4?` ${inc.floors} floors: bring a hydraulic platform.`:''}`,
     ambulance:`${base} Send ambulance to stand by at the scene.`, hospital:`${base} Possible casualties. Prepare emergency and burns care.`,
     corridor:`${base} Give a green corridor to fire tenders from ${inc.route.from}, ${inc.route.junc.length} junctions.`,
     police:`${base} Cordon the area and divert traffic.${inc.festival?' Expect crowds.':''}`,
     schools:`${base} Please keep children away from the area and the fire tender route${tflags(inc.t).dismissal?'; hold dismissal until the road is clear':''}.`,
-    evac:`FireSight SIMULATION. Fire near you. Leave the area within ${(inc.actions.find(x=>x.k==='evac')||{}).r||100} m now and follow police instructions.`,
+    evac:`SurgeForce SIMULATION. Fire near you. Leave the area within ${(inc.actions.find(x=>x.k==='evac')||{}).r||100} m now and follow police instructions.`,
     power:`${base} Isolate the power supply to the building.`, gas:`${base} Shut the gas supply and remove LPG cylinders nearby.`,
     hazmat:`${base} Chemicals burning. Hazmat response and air quality check needed.`, fuel:`${base} Stop fuelling and close the station until cleared.`,
-    smoke:`FireSight SIMULATION. Heavy smoke near ${inc.wardName}. Close windows and avoid the area.`, resolve:`${base} Fire out. All clear.`})[a.k] || base;
+    smoke:`SurgeForce SIMULATION. Heavy smoke near ${inc.wardName}. Close windows and avoid the area.`, resolve:`${base} Fire out. All clear.`})[a.k] || base;
 }
 async function doAction(inc, a){
   if(!a || inc.done[a.k]) return;
@@ -644,7 +644,7 @@ async function doAction(inc, a){
     ${a.to.length?`<div class="resp">${a.to.slice(0,6).map(([k,v])=>`<div class="ritem" style="padding:8px 10px"><span><small>${esc(k)}</small><b>${esc(v)}</b></span></div>`).join('')}${a.to.length>6?`<p class="note">and ${a.to.length-6} more</p>`:''}</div>`:''}
     <div class="field"><label for="mtext">Message</label><textarea class="inp" id="mtext">${esc(message(inc,a))}</textarea></div>
     ${NB&&NB.ok&&NB.keyRequired&&ROLE[a.k]?`<div class="field"><label for="dk">Demo key</label><input class="inp" id="dk" type="password" autocomplete="off" value="${esc(demoKey)}"></div>`:''}
-    <p class="note" style="margin:0">Simulation: only sent if the FireSight alert service is running with demo phones set. Otherwise it is logged.</p>
+    <p class="note" style="margin:0">Simulation: only sent if the SurgeForce alert service is running with demo phones set. Otherwise it is logged.</p>
     <div class="mbtns"><button class="btn ghost" id="mno">Cancel</button><button class="btn ${a.k==='resolve'?'go':'danger'}" id="myes">${a.k==='resolve'?'Close incident':'Confirm and send'}</button></div></div>`;
   const close=()=>{ m.classList.remove('show'); };
   m.querySelector('#mno').onclick=close; m.onclick=e=>{ if(e.target===m) close(); };

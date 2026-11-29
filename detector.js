@@ -118,10 +118,10 @@
   }
   // one-line, honest description of the model for the UI
   function describe() {
-    if (!metrics) return 'FireSight detector (YOLO11n)';
+    if (!metrics) return 'Fire detector (YOLO11n)';
     const m = metrics.overall || {};
     const pc = metrics.per_class || {}, f2 = v => (typeof v === 'number' ? v.toFixed(2) : '?');
-    return `FireSight detector (YOLO11n), tested on ${metrics.test_images.toLocaleString('en-IN')} unseen images: mAP50 ${f2(m.mAP50)} (smoke ${f2(pc.smoke && pc.smoke.mAP50)}, fire ${f2(pc.fire && pc.fire.mAP50)})`;
+    return `Fire detector (YOLO11n), tested on ${metrics.test_images.toLocaleString('en-IN')} unseen images: mAP50 ${f2(m.mAP50)} (smoke ${f2(pc.smoke && pc.smoke.mAP50)}, fire ${f2(pc.fire && pc.fire.mAP50)})`;
   }
 
   const api = { load, detect, describe, makeConfirmer, CLASSES, CONF, CONF_CCTV, status: () => ({ ready: !!session, failed, metrics }),

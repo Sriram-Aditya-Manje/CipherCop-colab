@@ -195,3 +195,36 @@ select.inp{appearance:auto}
 #drawer .btn.primary{background:var(--text);color:var(--ink);border-color:var(--text)}
 #drawer .btn.primary:hover{background:#fff}
 #drawer .btn.primary:disabled{background:var(--raised2);color:var(--mute);border-color:var(--line2)}
+
+/* ---------- theme toggle ---------- */
+.tb-right{display:flex;align-items:center;gap:8px}
+.iconbtn{width:36px;height:36px;display:grid;place-items:center;border-radius:10px;border:1px solid var(--line);background:var(--raised);color:var(--mute);cursor:pointer;transition:background .2s,color .2s,border-color .2s}
+.iconbtn:hover{color:var(--text);border-color:var(--line2)}
+.iconbtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.iconbtn .moon{display:none}
+html[data-theme=light] .iconbtn .sun{display:none}
+html[data-theme=light] .iconbtn .moon{display:block}
+
+/* ---------- light theme: same layout and accents, light surfaces ---------- */
+html[data-theme=light]{
+  --ink:#EEF1F5; --base:#FFFFFF; --raised:#F4F6F9; --raised2:#E9EDF2; --line:#DDE3EB; --line2:#C9D2DE;
+  --text:#0F1B2D; --mute:#536279; --faint:#8190A5; --accent:#0B7EA6; --accent-ink:#FFFFFF;
+  --warn:#B9790A; --bad:#D63A2F; --ok:#1E9A5A;
+  --shadow:0 10px 28px rgba(16,28,48,.14);
+}
+html[data-theme=light] .float{background:rgba(255,255,255,.95)}
+html[data-theme=light] #sheet{background:rgba(255,255,255,.98)}
+html[data-theme=light] #modal{background:rgba(15,27,45,.35)}
+html[data-theme=light] .sticky-cta{background:linear-gradient(180deg,rgba(255,255,255,0),var(--base) 30%)}
+html[data-theme=light] .card-pop ul,html[data-theme=light] .card-pop p,html[data-theme=light] .trust li,html[data-theme=light] .bul,
+html[data-theme=light] .log div,html[data-theme=light] .dxg,html[data-theme=light] .sevline ul,html[data-theme=light] .pane p{color:#2C3A50}
+html[data-theme=light] .tagx.g,html[data-theme=light] .facts b.ok,html[data-theme=light] .nextline.ok,html[data-theme=light] .log .okc{color:#137A45}
+html[data-theme=light] .tagx.g{background:rgba(30,154,90,.12)}
+html[data-theme=light] .tagx.a,html[data-theme=light] .bul li.hl,html[data-theme=light] .log .sim,html[data-theme=light] .callout,html[data-theme=light] .req em,html[data-theme=light] .nextact em{color:#8A5A00}
+html[data-theme=light] .tagx.r,html[data-theme=light] .trust li.bad,html[data-theme=light] .log .err{color:#B42318}
+html[data-theme=light] .ok{color:#137A45}
+html[data-theme=light] .pt{border-color:#fff}
+html[data-theme=light] .maplibregl-ctrl-group button{filter:none}
+html[data-theme=light] #drawer .btn.primary{background:var(--text);color:#fff;border-color:var(--text)}
+html[data-theme=light] #drawer .btn.primary:hover{background:#24344D}
+html[data-theme=light] .stepper li.done i:after{border-color:#fff}
